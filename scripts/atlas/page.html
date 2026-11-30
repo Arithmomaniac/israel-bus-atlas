@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title><!--CITY_HE--> · <!--CITY_EN--> bus atlas</title>
+<script>
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+</script>
+<style><!--STYLE--></style>
+</head>
+<body>
+<header><div class="mark" aria-hidden="true"><!--MARK--></div><div><h1 lang="he">מפת האוטובוסים של <!--CITY_HE--></h1><div class="subtitle"><!--CITY_EN--> bus atlas</div></div><label class="city-pick" for="city">עיר · City</label><select id="city"><!--CITIES--></select><label class="style-pick" for="style">סגנון · Style</label><select id="style"><!--STYLES--></select><span class="edition">NETWORK ATLAS<br><time id="date"></time></span></header>
+<main>
+<aside id="guide" aria-label="Map guide">
+  <div class="guide-content">
+    <div class="eyebrow">מפתח המפה　/　MAP GUIDE</div>
+    <h2>קווים <small>Local routes</small></h2>
+    <p class="hint" id="intro"></p>
+    <div id="palette" aria-label="Choose a route"></div>
+    <div class="rule"></div>
+    <label class="heading" for="lookup">תחנות <small>Find a stop</small></label>
+    <input id="lookup" type="search" placeholder="שם, Name or stop code" autocomplete="off">
+    <div id="matches"></div>
+    <section id="info" aria-live="polite" hidden></section>
+    <details id="layout"><summary>עיצוב המפה <small>Map layout</small></summary>
+      <label for="bend">יישור קווים · Corridor straightening</label>
+      <input id="bend" type="range" min="0" max="1000" step="1">
+      <output id="bend-value" for="bend"></output>
+      <label><input type="checkbox" id="geography"> גאוגרפיה מקורית · Actual geography</label>
+      <button type="button" id="nyc">ברירת מחדל · NYC reference</button>
+    </details>
+    <details id="connections" hidden><summary>יעדים מחוץ לעיר <small>Beyond the city</small></summary><div id="cities"></div></details>
+    <div class="rule"></div>
+    <div class="keyrow"><i class="sample limited"></i><span>שירות מוגבל · Limited service<br>Up to 14 trips per direction on this date</span></div>
+    <div class="keyrow" id="exit-key" hidden><i class="sample exit"></i><span>הקו ממשיך אל · Route continues to, pointing the way it goes</span></div>
+    <div class="keyrow"><i class="station-symbol">○</i><span>מסוף או צומת קווים · Terminus or junction</span></div>
+    <div class="keyrow"><i class="station-symbol">╱</i><span>תחנה · Select a stop for routes</span></div>
+    <p class="note">Unofficial weekday snapshot. Paths follow representative MoT trips; street names come from OSM. Not live travel information.</p>
+  </div>
+</aside>
+<section id="map-panel" aria-label="Interactive network map">
+  <!--MAP-->
+  <div class="map-heading"><span class="eyebrow">מפת הרשת　/　NETWORK</span><span id="viewlevel"></span></div>
+  <button id="browse" aria-controls="guide" aria-expanded="false">קווים · Browse</button>
+  <div id="north" aria-label="Approximate north">↑<small>≈ N</small></div>
+  <div id="tools" aria-label="Map controls"><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
+  <div id="scale"><span></span><small></small></div>
+</section>
+</main>
+<footer><span>מפה לא רשמית · Unofficial</span><span>MoT GTFS &nbsp;·&nbsp; © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)</span><button id="theme" aria-label="Switch light or dark theme">◐</button></footer>
+<script type="application/json" id="manifest"><!--DATA--></script>
+<script><!--SCRIPT--></script>
+</body>
+</html>
