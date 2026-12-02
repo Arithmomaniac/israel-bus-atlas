@@ -76,10 +76,23 @@ small {font-size:.77em; font-weight:500; color:var(--cp-text-muted)}
 h2 small,.heading small {font-size:14px; margin-left:5px}
 .hint,.note,.keyrow {color:var(--cp-text-muted); font-size:12px}
 .note {margin-top:14px}
-#palette {display:grid; gap:5px; margin:12px 0}
-.family-row {display:flex; flex-wrap:wrap; gap:4px; padding:1px 0 1px 7px; border-left:3px solid var(--line)}
+#palette {display:grid; gap:7px; margin:12px 0}
+.family-row {display:grid; gap:1px; padding:1px 0 1px 5px; border-left:3px solid var(--line)}
+.route-entry {display:flex; align-items:center; gap:8px; width:100%; padding:2px 4px; border:0; border-radius:6px; background:none; text-align:start}
+.route-entry:hover,.route-entry[aria-pressed=true] {background:var(--cp-accent-soft)}
+.route-entry[aria-pressed=true] .bullet {outline:2px solid var(--cp-text); outline-offset:1px}
+.route-entry .bullet {flex:none; min-width:26px; height:26px; line-height:24px; font-size:11.5px}
+.route-entry .ends {display:grid; min-width:0; line-height:1.2; font-size:12.5px; font-weight:600}
+.route-entry .ends > * {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.route-entry .ends small {font-size:10.5px}
 .bullet {border-radius:50%; min-width:28px; height:28px; padding:0 3px; line-height:26px; border:1px solid var(--cp-border); font-size:12px; font-weight:750; color:var(--ink); background:var(--line); display:inline-grid; place-items:center; direction:ltr}
 .bullet[aria-pressed=true],.bullet:hover {outline:2px solid var(--cp-text); outline-offset:1px}
+.bullet.limited {background:var(--cp-surface); color:var(--cp-text); border:2px dashed var(--line)}
+#rules-box {margin:8px 0 4px}
+#rules-box summary {font-size:13px}
+#rules {margin:6px 0 0; padding-inline-start:16px; font-size:12px; line-height:1.3}
+#rules li {margin:5px 0}
+#rules small {display:block; margin-top:1px}
 .rule {height:1px; background:var(--cp-border); margin:16px 0}
 input,select {width:100%; border:1px solid var(--cp-border-strong); border-radius:8px; background:var(--cp-surface); padding:7px 8px}
 #matches button,#cities button,.stop-link {display:block; width:100%; text-align:start; margin-top:4px; padding:6px 8px}
@@ -88,21 +101,33 @@ input,select {width:100%; border:1px solid var(--cp-border-strong); border-radiu
 #info h3 {margin:0 0 5px; font-size:17px}
 #info p {font-size:13px; margin:6px 0}
 #info .clear {float:right; margin-left:4px}
+#info .route-card + .route-card {margin-top:10px; padding-top:8px; border-top:1px solid var(--cp-border)}
+#info .route-card h3 {display:flex; align-items:center; gap:6px}
+#info .route-card .remove {margin-inline-start:auto; padding:0 6px; font-size:13px}
+#info .hide-others {display:flex; align-items:center; gap:6px; font-size:12px; margin:4px 0 8px}
+#info .hide-others input {width:auto; accent-color:var(--cp-accent)}
 .chips {display:flex; gap:4px; flex-wrap:wrap; align-items:center; margin:6px 0}
 details {margin-top:16px}
 summary {font-weight:650}
 #layout label,#bend-value {display:block; font-size:12px; margin:8px 0 4px}
 #layout input {accent-color:var(--cp-accent)}
 #layout input[type=range] {padding:0}
-#layout input[type=checkbox] {width:auto}
 #bend-value {color:var(--cp-text-muted)}
 #nyc {padding:3px 7px; font-size:12px}
 .keyrow {display:flex; align-items:center; gap:7px; margin:5px 0}
 .sample {display:inline-block; width:24px; border-top:2px dashed var(--cp-text-muted)}
-.sample.exit {width:24px; border-top:3px solid var(--cp-family-0); position:relative}
+.sample.exit {width:24px; border-top:3px solid color-mix(in srgb,var(--cp-family-0) 45%,var(--cp-bg)); position:relative}
 .sample.exit::after {content:""; position:absolute; right:-3px; top:-6.5px; border:5px solid transparent; border-left:8px solid var(--cp-family-0); border-right:0}
+.sample.terminus {height:12px; border:0; border-radius:3px; background:color-mix(in srgb,var(--cp-text) 35%,transparent)}
+#landmark-key {flex-wrap:wrap; gap:4px 10px}
+#landmark-key span {display:inline-flex; align-items:center; gap:4px}
+#landmark-key svg {width:15px; height:15px; flex:none}
+.landmark-box {fill:var(--cp-surface); stroke:var(--cp-text-soft); stroke-width:.9}
+.landmark-icon {fill:var(--cp-text)}
+.landmark-stroke {fill:none; stroke:var(--cp-text); stroke-width:1.2}
 .station-symbol {font:600 17px/1 sans-serif; width:24px; text-align:center}
 #map-panel {min-height:0; position:relative; overflow:hidden; background:var(--cp-bg)}
+#map-panel .missing {margin:90px 24px; font-size:14px; line-height:1.5}
 #atlas {width:100%; height:100%; display:block; touch-action:none; user-select:none; cursor:grab}
 #atlas.dragging {cursor:grabbing}
 #world path:not(.park,.water,.built) {fill:none}
@@ -115,28 +140,42 @@ summary {font-weight:650}
 #rail circle {fill:var(--cp-text)}
 #overview path,#detail path {stroke:var(--line); stroke-linejoin:round; stroke-linecap:round; cursor:pointer}
 #overview path {stroke-width:26}
+#overview path.beyond,#detail path.beyond {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg))}
 #detail path {stroke-width:4.8}
-#overview .limited {stroke-dasharray:52 34}
-#detail .limited {stroke-dasharray:22 14}
+#overview path.hit,#detail path.hit {stroke:transparent}
+
 #detail,.street-level #overview {display:none}
 .street-level #detail {display:block}
 #overview .muted,#detail .muted {opacity:.08; pointer-events:none}
+#atlas.hide-others .muted,#atlas.hide-others #stops .dim-stop {display:none}
 #stops g {cursor:pointer; fill:var(--cp-surface); stroke:var(--cp-text); stroke-width:2}
 #stops .terminal circle:first-child,.street-level #stops .junction circle:first-child {r:var(--key-r)}
 #stops .target {fill:transparent; stroke:none; r:var(--hit-r)}
 #stops .dim-stop {opacity:.15}
 #stops .picked {fill:var(--cp-accent); stroke:var(--cp-accent); stroke-width:4}
 #annotations {pointer-events:none}
-#annotations [data-route],#annotations [data-destination] {pointer-events:all; cursor:pointer}
+#annotations [data-route],#annotations [data-destination],#annotations [data-stop] {pointer-events:all; cursor:pointer}
 #annotations text {fill:var(--cp-text); paint-order:stroke; stroke:var(--cp-bg); stroke-width:3; stroke-linejoin:round}
 #annotations .sub {fill:var(--cp-text-muted)}
 #annotations .label-box {fill:var(--cp-surface); stroke:var(--cp-border-strong); stroke-width:.9}
 #annotations .leader {stroke:var(--cp-text-soft); stroke-width:.8}
 #annotations .badge-text {stroke:none; fill:var(--ink); font-weight:750}
-#annotations .exit-lane {stroke:var(--line); fill:none; stroke-linejoin:round}
+#annotations .limited-bullet .badge-text {fill:var(--cp-text)}
+#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round}
 #annotations .exit-head {fill:var(--line)}
 #annotations .exit-halo {stroke:var(--cp-bg); fill:none; stroke-linejoin:round}
 #annotations .exit-hit {stroke:transparent; fill:none}
+#annotations .exit-leader {stroke:var(--cp-text-soft); stroke-width:1}
+#tip {position:absolute; z-index:5; pointer-events:none; max-width:280px; padding:5px 8px; font-size:12px; line-height:1.25; background:var(--cp-panel-strong); border:1px solid var(--cp-border-strong); border-radius:6px; box-shadow:var(--cp-shadow)}
+#tip strong {display:block; font-size:13px}
+#tip small {display:block}
+#tip .chips {margin:4px 0 0}
+#tip .bullet {min-width:20px; height:20px; line-height:18px; font-size:10px; padding:0 2px}
+#annotations .terminus-name rect {fill:var(--cp-text); fill-opacity:.35}
+#annotations .terminus-name text {fill:var(--cp-surface); stroke:var(--cp-text); stroke-opacity:.85; stroke-width:2.6; paint-order:stroke}
+#annotations .terminus-leader {stroke:var(--cp-text); stroke-width:1.2}
+#annotations [data-kind=landmark] {pointer-events:all}
+#annotations .landmark-name {fill:var(--cp-text-muted)}
 .map-heading,#north,#tools,#scale,#browse {position:absolute}
 .map-heading {top:12px; left:14px; padding:5px 8px; background:var(--cp-panel); border-radius:6px; pointer-events:none}
 #viewlevel {display:block; font-size:11px; color:var(--cp-text-muted)}

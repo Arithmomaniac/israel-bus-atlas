@@ -18,10 +18,12 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 from shapely.strtree import STRtree
 
-from scripts.cities import CITIES, DEFAULT, REAL_STOPS, city_argument
+from scripts.cities import CITIES, DEFAULT, LIMITED_TRIPS, REAL_STOPS, city_argument
 
 PALETTE = ("#0039a6", "#ff6319", "#6cbe45", "#996633", "#fccc0a", "#b933ad", "#ee352e", "#00933c")
 ITM = Transformer.from_crs(4326, 2039, always_xy=True)
+# A stop named for a school: בית ספר, בית הספר, בי"ס, בי''ס, ביה"ס.
+SCHOOL = r"בית (?:ה)?ספר|ביה?(?:\"|''|״)ס"
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,9 @@ class RoadNetwork:
 
 def classify_routes(routes, stops, city=DEFAULT):
     """Mark a route-direction local ("urban") if its representative trip makes at least
-    ``REAL_STOPS`` stops in the city at which riders may both board and alight.
+    ``REAL_STOPS`` stops in the city at which riders may both board and alight, not counting stops
+    on the city's highways, unless it is a school run ("school"): limited service starting or
+    ending at a stop named for a school.
 
     ``from_city`` and ``to_city`` name where a trip starts or ends outside the city (empty when
     inside); ``section_first`` and ``section_last`` are the stop sequences of its first and last
@@ -103,11 +107,12 @@ def classify_routes(routes, stops, city=DEFAULT):
     stops = stops.copy()
     stops["stop_sequence"] = pd.to_numeric(stops["stop_sequence"], errors="raise")
     stops = stops.sort_values(["trip_id", "stop_sequence"])
-    for column in ("pickup_type", "drop_off_type", "stop_name"):
+    for column in ("pickup_type", "drop_off_type", "stop_name", "street"):
         if column not in stops:
             stops[column] = ""
     stops["inside"] = [city.contains(c, n) for c, n in zip(stops["city"], stops["stop_name"])]
-    stops["real"] = stops["inside"] & stops["pickup_type"].isin(["", "0"]) & stops["drop_off_type"].isin(["", "0"])
+    stops["real"] = (stops["inside"] & ~stops["street"].isin(city.highways) &
+                     stops["pickup_type"].isin(["", "0"]) & stops["drop_off_type"].isin(["", "0"]))
     trips = {}
     for trip, group in stops.groupby("trip_id"):
         inside = group.loc[group["inside"], "stop_sequence"]
@@ -118,6 +123,7 @@ def classify_routes(routes, stops, city=DEFAULT):
             "to_city": "" if group["inside"].iloc[-1] else group["city"].iloc[-1],
             "section_first": int(inside.iloc[0]) if len(inside) else -1,
             "section_last": int(inside.iloc[-1]) if len(inside) else -1,
+            "first_stop": group["stop_name"].iloc[0], "last_stop": group["stop_name"].iloc[-1],
         }
     result = routes.copy()
     if result["rep_trip"].duplicated().any():
@@ -125,11 +131,15 @@ def classify_routes(routes, stops, city=DEFAULT):
     result = result.join(pd.DataFrame.from_dict(trips, orient="index"), on="rep_trip")
     if result[["first_city", "last_city"]].fillna("").eq("").any().any():
         raise ValueError("A representative trip has missing terminal city data")
-    urban = result["real_stops"] >= REAL_STOPS
+    result["limited_service"] = (pd.to_numeric(result["trips_day"], errors="raise") <= LIMITED_TRIPS
+                                 if "trips_day" in result else False)
+    # A school run: limited service that starts or ends at a school, for its pupils.
+    school = result["limited_service"] & (result["first_stop"].fillna("").str.contains(SCHOOL) |
+                                          result["last_stop"].fillna("").str.contains(SCHOOL))
+    urban = (result["real_stops"] >= REAL_STOPS) & ~school
     leaves = (result["from_city"] != "") | (result["to_city"] != "")
-    result["kind"] = np.where(urban, "urban", "intercity")
+    result["kind"] = np.where(urban, "urban", np.where(school, "school", "intercity"))
     result["classification_note"] = np.where(urban & leaves, "leaves the city", "")
-    result["limited_service"] = pd.to_numeric(result["trips_day"], errors="raise") <= 14 if "trips_day" in result else False
     return result
 
 

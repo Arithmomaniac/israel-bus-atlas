@@ -145,6 +145,61 @@ function sampleTrack(track, step) {
   return points;
 }
 
+// Dashes for limited service are fixed to the line, not to the trip drawing it: they are centred
+// on the middle of each piece of line, so trips sharing a lane dash in step whichever way they
+// run, instead of filling each other's gaps. `dash` is [dash, gap]; a dash covers [a, b] of a
+// piece `total` long where it falls in the part [lo, hi] a trip draws. Where the trip begins
+// (`capLo`) or ends (`capHi`), the nearest dash runs on to it, so the line reaches its end.
+function dashSpans(total, [on, off], lo=0, hi=total, capLo=false, capHi=false) {
+  const period=on+off, spans=[];
+  for(let k=Math.floor((lo-total/2-on/2)/period);;k++) {
+    const a=total/2+k*period-on/2, b=a+on;
+    if(a>=hi) break;
+    if(Math.min(b,hi)>Math.max(a,lo)+1e-6) spans.push([Math.max(a,lo),Math.min(b,hi)]);
+  }
+  if(!spans.length && (capLo || capHi) && hi>lo) spans.push(capLo?[lo,Math.min(hi,lo+on)]:[Math.max(lo,hi-on),hi]);
+  if(capLo && spans.length) spans[0][0]=lo;
+  if(capHi && spans.length) spans.at(-1)[1]=hi;
+  return spans;
+}
+
+// Where along an offset lane a point `u` along its centre track lies: the lane has the centre's
+// pieces, each concentric with its own.
+function laneDistance(centre, lane, u) {
+  let pos=0, s=0;
+  for(let i=0;i<centre.length;i++) {
+    const c=centre[i], l=lane[i];
+    if(u<=pos+c.length) return s+(c.length?(u-pos)/c.length:0)*l.length;
+    pos+=c.length; s+=l.length;
+  }
+  return s;
+}
+
+function dashTrack(track, dash, lo, hi, capLo, capHi, backwards=false) {
+  const total=trackLength(track), spans=dashSpans(total,dash,lo,hi,capLo,capHi);
+  return (backwards?spans.reverse():spans).map(([a,b])=>{
+    const piece=backwards?reverseTrack(trimTrack(track,a,total-b)):trimTrack(track,a,total-b);
+    return "M"+xy(trackEnds(piece).p0)+trackPath(piece);
+  }).join("");
+}
+
+// The parts [a, b] of a polyline, by distance along it, as path data.
+function polylineSpans(points, spans) {
+  const at=[0];
+  for(let i=1;i<points.length;i++) at.push(at[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+  const point=s=>{
+    const i=Math.max(1,at.findIndex(v=>v>=s)), f=(s-at[i-1])/((at[i]-at[i-1])||1);
+    return [points[i-1][0]+f*(points[i][0]-points[i-1][0]),points[i-1][1]+f*(points[i][1]-points[i-1][1])];
+  };
+  return spans.map(([a,b])=>"M"+[point(a),...points.filter((_,i)=>at[i]>a&&at[i]<b),point(b)].map(xy).join("L")).join("");
+}
+
+function dashPolyline(points, dash, capLo, capHi) {
+  let total=0;
+  for(let i=1;i<points.length;i++) total+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);
+  return polylineSpans(points,dashSpans(total,dash,0,total,capLo,capHi));
+}
+
 // A cubic between two lane ends with the handle length of a circular arc through the same
 // turn: d/3 for a straight lane shift, about 0.39d at a right angle and 2d/3 for a U-turn.
 function connector(p0, t0, p3, t3) {
@@ -205,8 +260,12 @@ function bend(from, to, start, end) {
 // and end-node keys; `graph.nodes` maps each node to the widest incident bundle. Edges are
 // trimmed back from a junction to leave room for the connecting curve, except where the bus
 // turns back (more than 120°): that loop is drawn out at the junction itself rather than
-// across the lanes of the lines that continue through it.
-function drawTrip(graph, steps, group) {
+// across the lanes of the lines that continue through it. With `dash`, `dashed` is the trip's
+// line in dashes fixed to each edge's lane and each connecting curve (see `dashSpans`).
+// Steps before `city[0]` and from `city[1]` are the roads it comes in and leaves by, beyond the
+// city: drawn on their own, as `before` and `after`, never dashed. Each meets the city's line
+// halfway round the curve between them.
+function drawTrip(graph, steps, group, dash, city=[0,steps.length]) {
   const {spec,edges,nodes}=graph;
   const heading=([e,dir],end)=>{
     const {t0,t1}=trackEnds(edges[e].track), t=(end===1)===(dir>0)?t1:t0;
@@ -217,8 +276,9 @@ function drawTrip(graph, steps, group) {
     const a=heading(steps[i],1), b=heading(steps[i+1],0);
     return a[0]*b[0]+a[1]*b[1]<-.5;
   };
-  let d="", prev=null;
-  const points=[];
+  const [i0,i1]=city, part=[0,1,2].map(()=>({d:"",points:[]})), of=i=>i<i0?0:i<i1?1:2;
+  const line=pts=>pts.map(p=>"L"+xy(p)).join("");
+  let dashed="", prev=null;
   steps.forEach(([e,dir],i)=>{
     const edge=edges[e], ends=dir>0?edge.ends:[edge.ends[1],edge.ends[0]];
     const trim=key=>Math.min(1.25*nodes.get(key)+2*spec.pitch,.4*edge.length);
@@ -226,20 +286,37 @@ function drawTrip(graph, steps, group) {
     const last=reverses(i) ? 0 : trim(ends[1]);
     const offset=spec.pitch*(edge.index.get(group)-(edge.groups.length-1)/2);
     let centre=dir>0?trimTrack(edge.track,first,last):trimTrack(edge.track,last,first);
-    let piece=offsetTrack(centre,offset);
+    let piece=offsetTrack(centre,offset), along="";
+    const p=part[of(i)];
+    if(dash && of(i)===1) {
+      const lane=offsetTrack(edge.track,offset), [lo,hi]=dir>0?[first,edge.length-last]:[last,edge.length-first];
+      const starts=i===0, ends=i===steps.length-1;
+      along=dashTrack(lane,dash,laneDistance(edge.track,lane,lo),laneDistance(edge.track,lane,hi),
+        dir>0?starts:ends,dir>0?ends:starts,dir<0);
+    }
     if(dir<0) {centre=reverseTrack(centre);piece=reverseTrack(piece);}
     const c=trackEnds(centre), lane=trackEnds(piece);
-    if(!prev) {d="M"+xy(lane.p0);points.push(lane.p0);}
+    if(!prev) {p.d="M"+xy(lane.p0);p.points.push(lane.p0);}
     else {
       const k=bend(prev,{p:c.p0,t:c.t0,o:dir*offset},prev.end,lane.p0);
-      d+=k.d;points.push(...k.points);
+      if(of(i)===of(i-1)) {
+        p.d+=k.d;p.points.push(...k.points);
+        if(dash && of(i)===1) dashed+=dashPolyline([prev.end,...k.points],dash);
+      } else {
+        const pts=[prev.end,...k.points], m=Math.floor(pts.length/2), q=part[of(i-1)];
+        q.d+=line(pts.slice(1,m+1));q.points.push(...pts.slice(1,m+1));
+        p.d="M"+xy(pts[m])+line(pts.slice(m+1));p.points.push(...pts.slice(m));
+        if(dash && of(i-1)===1) dashed+=dashPolyline(pts.slice(0,m+1),dash,false,true);
+        if(dash && of(i)===1) dashed+=dashPolyline(pts.slice(m),dash,true,false);
+      }
     }
-    d+=trackPath(piece);points.push(...sampleTrack(piece,10));
+    dashed+=along;
+    p.d+=trackPath(piece);p.points.push(...sampleTrack(piece,10));
     prev={p:c.p1,t:c.t1,o:dir*offset,end:lane.p1};
   });
-  return {d,points,arrows:arrowsAlong(points)};
+  const [before,{d,points},after]=part;
+  return {d,points,arrows:arrowsAlong(points),dashed,before,after};
 }
-
 if(typeof module!=="undefined" && module.exports)
   module.exports={simplifyLine,roundTrack,trimTrack,offsetTrack,reverseTrack,trackEnds,trackLength,sampleTrack,
-    connector,bend,arrowsAlong,drawTrip};
+    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip};

@@ -1,10 +1,11 @@
+import base64
 import unittest
 
 import numpy as np
 
 from scripts.map_layout import line_graph
 from scripts.network_layout import (GAP, HEAD, OVERVIEW_GAP, OVERVIEW_STROKE, STROKE, Network, Pegs, attach,
-                                    fit_field, layout_network)
+                                    build_layout, city_chains, fit_field, layout_network)
 
 
 def solve(paths, strengths, ranks=None, stops=None):
@@ -25,6 +26,50 @@ def wiggle(points):
 
 
 class NetworkLayoutTests(unittest.TestCase):
+    def test_actual_geography_moves_lines_only_where_bundles_crowd(self):
+        x = np.arange(0, 1601, 10.)
+        street = [tuple(p) for p in np.column_stack((x+200, 600+18*np.sin(2*np.pi*x/400)))]
+        # Two streets 40 m apart, each with three families: their overview bundles need more room.
+        near, far = ([(s+200, y) for s in x] for y in (1500., 1540.))
+        paths = {("W", "t"): street, **{(n, "t"): near for n in "ABC"}, **{(n, "t"): far for n in "DEF"}}
+        edges, trips = line_graph(paths, {n: i for i, n in enumerate("WABCDEF")})
+        net = Network(edges)
+        stops = np.vstack([np.asarray(p)[::20] for p in (street, near, far)])
+        layout, _ = build_layout(edges, trips, (0, 0, 2400, 2200), stops, [range(len(edges))]*len(stops),
+                                 style="geography")
+        self.assertEqual((len(layout["levels"]), layout["style"]), (1, "geography"))
+        X = net.raw+np.frombuffer(base64.b64decode(layout["levels"][0]["vertices"]), "<i2").reshape(-1, 2)/4
+        line = {tuple(groups): ids for ids, groups in zip(net.edges, net.groups)}
+        # Nothing crowds the wiggly street, so nothing straightens it: at most the land it is on
+        # shifts a little as the crowded streets push apart.
+        ids = line[(0,)]
+        self.assertGreater(wiggle(X[ids]), .9*wiggle(net.raw[ids]))
+        self.assertLess(np.abs(X[ids]-net.raw[ids]).max(), 5)
+        gap = np.median(X[line[(4, 5, 6)], 1])-np.median(X[line[(1, 2, 3)], 1])
+        self.assertGreater(gap, 100)
+
+    def test_a_road_out_leaving_mid_street_leaves_the_street_solved_whole(self):
+        x = np.arange(0, 1601, 10.)
+        street = [tuple(p) for p in np.column_stack((x+200, 600+30*np.sin(2*np.pi*x/400)))]
+        road = [street[80], (street[80][0]+200, street[80][1]+400), (street[80][0]+300, street[80][1]+900)]
+
+        def build(paths, out=()):
+            edges, trips = line_graph(paths, {"A": 0})
+            skip = {e for k in out for e, _ in trips[k]}
+            net = Network(edges)
+            bounds = (*(net.raw.min(axis=0)-1500), *(net.raw.max(axis=0)+1500))
+            stops = np.asarray(street[::20])
+            return city_chains(net, skip), build_layout(edges, trips, bounds, stops, [range(len(edges))]*len(stops),
+                                                        skip=skip)[0]
+
+        alone, plain = build({("A", "t"): street})
+        chains, joined = build({("A", "t"): street, ("A", "o"): road}, [("A", "o")])
+        # The road out splits the street where it leaves, but the city is solved with the street whole.
+        self.assertEqual(len(chains), len(alone))
+        self.assertEqual(len(chains[0][0]), 2)
+        self.assertEqual((joined["sample"], joined["straight"]), (plain["sample"], plain["straight"]))
+        np.testing.assert_allclose(joined["reductions"], plain["reductions"], atol=.01)
+
     def test_wiggles_go_with_strength_and_lines_ride_the_background_at_zero(self):
         x = np.arange(0, 1601, 10.)
         road = np.column_stack((x+200, 600+18*np.sin(2*np.pi*x/400)))

@@ -132,32 +132,40 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual(corridors["features"][0]["properties"]["forward"], ["1", "60"])
             family = root / "families.csv"
             family.write_text("family,color,routes\n1,#0039a6,1 60\n", encoding="utf-8")
-            html = root / "map.html"
+            # A school beside the line is shown; a clinic a kilometre off it is not.
+            (root / "osm-landmarks.json").write_text(json.dumps({"elements": [
+                {"type": "node", "id": 7, "lat": 31.705, "lon": 35.0004, "tags": {"amenity": "school", "name": "Seminary"}},
+                {"type": "way", "id": 8, "center": {"lat": 31.705, "lon": 35.01},
+                 "tags": {"amenity": "clinic", "name": "Clinic"}}]}), encoding="utf-8")
+            site = root / "site"
             subprocess.run(
                 [sys.executable, "-m", "scripts.render_map", "--processed", str(output),
-                 "--osm", str(osm), "--families", str(family), "--output", str(html)], check=True,
+                 "--osm", str(osm), "--families", str(family), "--site", str(site)], check=True,
             )
 
             class MapElements(HTMLParser):
                 def handle_starttag(self, tag, attrs):
-                    attrs = dict(attrs)
-                    if tag == "select":
-                        self.select = attrs["id"]
-                    elements.append((tag, {**attrs, "select": self.select} if tag == "option" else attrs))
+                    elements.append((tag, dict(attrs)))
 
+            # One page for every map: its query names the city and style, and it loads that map's file.
+            page = (site / "index.html").read_text(encoding="utf-8")
+            config = json.loads(re.search(r'<script type="application/json" id="atlas-config">(.*?)</script>', page, re.S)[1])
+            self.assertEqual([c["slug"] for c in config["cities"]], ["beit-shemesh", "harish", "karmiel"])
+            self.assertEqual([s["slug"] for s in config["styles"]], ["geography", "nyc", "chicago"])
+            self.assertEqual((config["city"], config["style"]), ("beit-shemesh", "nyc"))
+            self.assertIn("openstreetmap.org/copyright", page)
+
+            def load_map():
+                script = (site / config["maps"]["beit-shemesh"]["nyc"]).read_text(encoding="utf-8")
+                self.assertTrue(script.startswith("window.atlasPage="))
+                return json.loads(script.removeprefix("window.atlasPage=").rstrip().removesuffix(";"))
+            built = load_map()
             elements = []
-            markup = html.read_text(encoding="utf-8")
-            MapElements().feed(markup)
-            self.assertIn("2026-12-01", markup)
-            self.assertIn("openstreetmap.org/copyright", markup)
+            MapElements().feed(built["svg"])
             self.assertEqual({a["data-stop"] for _, a in elements if "data-stop" in a}, {"s1", "s4", "s2"})
             self.assertEqual({a["data-route"] for t, a in elements if t == "path" and "data-route" in a}, {"1", "60"})
-
-            def picker(name):
-                return {a["value"]: "selected" in a for t, a in elements if t == "option" and a["select"] == name}
-            self.assertEqual(picker("city"), {"beit-shemesh.html": True, "harish.html": False})
-            self.assertEqual(picker("style"), {"beit-shemesh.html": True, "beit-shemesh-chicago.html": False})
-            manifest = json.loads(re.search(r'<script type="application/json" id="manifest">(.*?)</script>', markup, re.S)[1])
+            manifest = built["data"]
+            self.assertEqual(manifest["date"], "2026-12-01")
             self.assertEqual(manifest["stops"]["s1"]["platform"], "4")
             # Intercity route 600 also calls at s1, but the map shows local routes only.
             self.assertEqual(manifest["stops"]["s1"]["routes"], ["1", "60"])
@@ -168,9 +176,24 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual((out["to"], back["from"]), (jerusalem, jerusalem))
             self.assertEqual(out["stops"], ["s1", "s4", "s2"])
             self.assertEqual(manifest["destinations"], {"ירושלים": {"en": "Jerusalem", "routes": ["60"]}})
+            # A families file without a status column is taken as approved, and the page says so.
+            self.assertTrue(manifest["rules"]["approved"])
             [exit_label] = [label for label in manifest["labels"] if label["kind"] == "exit"]
             self.assertEqual((exit_label["he"], exit_label["en"], exit_label["routes"]), (*jerusalem.values(), ["60"]))
-            self.assertAlmostEqual(exit_label["y"], manifest["stops"]["s2"]["y"], delta=1)
+            # Both directions' road runs on north past s2, the city's last stop, until 1 km from its lines.
+            # Israel's grid leans the 35°E meridian about 1.9 m east per km north.
+            self.assertAlmostEqual(exit_label["x"], manifest["stops"]["s2"]["x"]+1.9, delta=0.5)
+            self.assertAlmostEqual(manifest["stops"]["s2"]["y"]-exit_label["y"], 1000, delta=5)
+            self.assertEqual(sorted(end for _, end in exit_label["trips"]), ["from", "to"])
+            # Each terminus in the city is named by the headsign of the routes ending there, and each
+            # direction by the places it runs between.
+            termini = {l["he"]: (l["stop"], l["routes"]) for l in manifest["labels"] if l["kind"] == "terminus"}
+            self.assertEqual(termini, {"last": ("s2", ["1"]), "first": ("s1", ["60"])})
+            [route_1] = manifest["lines"]["1"]
+            self.assertEqual((route_1["origin"]["he"], route_1["head"]["he"]), ("first", "last"))
+            self.assertEqual((out["origin"]["he"], out["head"], back["head"]["he"]), ("first", jerusalem, "first"))
+            [school] = [l for l in manifest["labels"] if l["kind"] == "landmark"]
+            self.assertEqual((school["he"], school["icon"]), ("Seminary", "school"))
 
             data = json.loads(osm.read_text(encoding="utf-8"))
             # A bending arterial with both ends at bus stops is still not a bus path.
@@ -182,10 +205,9 @@ class ExtractTests(unittest.TestCase):
             osm.write_text(json.dumps(data), encoding="utf-8")
             subprocess.run(
                 [sys.executable, "-m", "scripts.render_map", "--processed", str(output),
-                 "--osm", str(osm), "--families", str(family), "--output", str(html)], check=True,
+                 "--osm", str(osm), "--families", str(family), "--site", str(site)], check=True,
             )
-            updated = json.loads(re.search(r'<script type="application/json" id="manifest">(.*?)</script>',
-                                           html.read_text(encoding="utf-8"), re.S)[1])
+            updated = load_map()["data"]
             self.assertTrue(any(label["he"] == "Bypass" for label in updated["labels"]))
 
             def lines(layout):

@@ -1,24 +1,29 @@
-"""Build a standalone, bilingual bus atlas of one city from dated GTFS and OSM."""
+"""Build a bilingual bus atlas of one city, in one style, from dated GTFS and OSM.
+
+Every city and style shares one page, ``index.html``; each map is a data file beside it, under
+``maps/``, which the page loads by script tag, so the atlas works offline from the file system.
+"""
 
 import argparse
 import json
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from html import escape
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import shapely
 from pyproj import Transformer
 from scipy.spatial import cKDTree
+from shapely import STRtree
 from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
-from scripts.cities import CITIES, DEFAULT, STYLES, city_argument
+from scripts.cities import CITIES, DEFAULT, DEFAULT_STYLE, LIMITED_TRIPS, REAL_STOPS, STYLES, city_argument
 from scripts.corridors import city_section, classify_routes, load_approved_families, section_stops
-from scripts.map_layout import line_graph
-from scripts.network_layout import build_layout
+from scripts.map_layout import join_ends, line_graph
+from scripts.network_layout import Network, build_layout
 from scripts.road_spines import RoadSpines
 
 # Only these roads are drawn, and only where buses do not already run along them: the bus
@@ -28,40 +33,218 @@ MAIN_ROADS = {"trunk", "primary", "secondary", "tertiary", "trunk_link", "primar
 # Roads are drawn within this distance of a local stop, and count as bus-covered within this
 # distance of a bus line; a street name is shown this close to a bus line.
 PERIMETER, COVERED, LABELLED = 450., 6., 15.
-# Local routes leaving the city towards one destination share an exit arrow within this distance;
-# it points from where the route leaves towards where it ends, and where that is behind the route,
-# turns the way the route does from its course over this distance.
-EXIT_REACH, COURSE = 400., 150.
+# A route leaving the city runs on along its own road, past its last stop in the city, until it is
+# ``BEYOND`` from the city's lines, near where the map's background ends, or at most ``ROAD`` along it.
+BEYOND, ROAD = 1000., 2000.
 # Streets and rail follow the lines (``network_layout.Pegs``) through points this far apart; a
 # street ending this close to another joins it. A place name follows up to this many points on
 # the nearest lines within this distance.
 PEG_STEP, PEG_SNAP, PLACE_LINKS, PLACE_REACH = 16., 15., 4, 600.
+# Route ends a rider is told the same place (the headsign) are one terminus within this distance;
+# a nearby terminus whose name contains another's (קנה בושם חפציבה, קנה בושם) joins it within the
+# second. A landmark is shown within this distance of a bus line.
+TERMINUS_REACH, TERMINUS_MERGE, LANDMARK_REACH = 600., 400., 120.
+PLACES = Path("config/places.csv")
+# A line's street, for its tooltip, is the named or numbered road within this distance of it and
+# running within this angle of it; a different street for at most this many line segments between
+# stretches of one street is that street's junction.
+STREET_REACH, STREET_ANGLE, STREET_BLIP = 22., 35., 2
+
+
+# The map is in Hebrew and English only: an OSM name in Arabic script is never shown.
+ARABIC = re.compile("[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def osm_names(tags):
+    """A feature's Hebrew and English names: its Hebrew name, or its name unless that is in Arabic
+    script, and failing those its English name in its place; empty where it has none of them."""
+    he = next((n for n in (tags.get("name:he"), tags.get("name")) if n and not ARABIC.search(n)), "")
+    en = "" if ARABIC.search(tags.get("name:en", "")) else tags.get("name:en", "")
+    return (he, en) if he else (en, "")
+
+
+def road_name(tags):
+    """A road's Hebrew and English names, or its number as a road's."""
+    he, en = osm_names(tags)
+    ref = tags.get("ref", "").split(";")[0].strip()
+    return (he, en) if he else (f"כביש {ref}", f"Road {ref}") if ref else None
+
+
+def street_runs(raw, edges, roads):
+    """The streets along each line-graph edge (vertex ids into ``raw``), as runs of ``[segments,
+    name]``, with name an index into the returned names or -1 where no street runs with the line."""
+    named = [(name, line) for name, line in ((road_name(tags), line) for tags, line in roads) if name]
+    names = sorted({name for name, _ in named})
+    which = {name: i for i, name in enumerate(names)}
+    lines = np.array([line for _, line in named], dtype=object)
+    P = [raw[ids] for ids in edges]
+    mids = np.vstack([(p[:-1]+p[1:])/2 for p in P])
+    heading = np.vstack([np.diff(p, axis=0) for p in P])
+    pick = np.full(len(mids), -1)
+    if len(lines):
+        points = shapely.points(mids)
+        q, r = STRtree(lines).query(points, predicate="dwithin", distance=STREET_REACH)
+        at = shapely.line_locate_point(lines[r], points[q])
+        a, b = (shapely.get_coordinates(shapely.line_interpolate_point(lines[r], at+k)) for k in (-6, 6))
+        road = b-a
+        cos = np.abs(np.sum(road*heading[q], axis=1))/(np.linalg.norm(road, axis=1)*np.linalg.norm(heading[q], axis=1)+1e-9)
+        ok = cos >= np.cos(np.radians(STREET_ANGLE))
+        dist = np.where(ok, shapely.distance(points[q], lines[r]), np.inf)
+        best = np.full(len(mids), np.inf)
+        for i, j, d in zip(q, r, dist):
+            if d < best[i]:
+                best[i], pick[i] = d, which[named[j][0]]
+    runs, start = [], 0
+    for p in P:
+        seq = pick[start:start+len(p)-1].copy()
+        start += len(p)-1
+        bounds = np.flatnonzero(np.diff(seq))+1
+        pieces = np.split(seq, bounds)
+        for k in range(1, len(pieces)-1):
+            if len(pieces[k]) <= STREET_BLIP and pieces[k-1][0] == pieces[k+1][0]:
+                pieces[k][:] = pieces[k-1][0]
+        seq = np.concatenate(pieces) if pieces else seq
+        edge = []
+        for value in seq.tolist():
+            if edge and edge[-1][1] == value:
+                edge[-1][0] += 1
+            else:
+                edge.append([1, value])
+        runs.append(edge)
+    return [list(name) for name in names], runs
 
 
 def number_key(number):
     return [int(s) if s.isdecimal() else s for s in re.split(r"(\d+)", number)]
 
 
-def continuation(line, at, forward):
-    """Heading in degrees (map coordinates) from distance ``at`` along a route's shape ``line``
-    towards where it ends beyond that point, forwards or backwards to where it starts, and how far
-    that turns, clockwise, from the route's own course over its last ``COURSE`` into that point.
-    None if there is nothing beyond."""
-    part = substring(line, at, line.length) if forward else substring(line, 0, at)
-    coords = np.asarray(part.coords) if part.geom_type == "LineString" else np.empty((0, 2))
-    if len(coords) < 2:
+def drawing_order(directions, family):
+    """Route-directions ``(number, trip)`` from the bottom of the drawing to the top. Where lines
+    cross, the colour family with more trips a day goes over, as a main road over a side road; in a
+    family, full service over limited, then busier directions over quieter ones. Lines on a shared
+    street never overlap: they keep their own lanes, in the order that crosses least."""
+    service = Counter()
+    for (number, _), d in directions.items():
+        service[family[number]] += d["trips"]
+    return sorted(directions, key=lambda k: (service[family[k[0]]], -family[k[0]], not directions[k]["limited"],
+                                             directions[k]["trips"], number_key(k[0]), k[1]))
+
+
+def headsign_place(headsign, city):
+    """The place a headsign names: GTFS prefixes places outside a trip's start town with their
+    town (כרמיאל_תחנת הרכבת), which in the city goes without saying."""
+    town, _, place = headsign.partition("_")
+    return place if place and (town == city.he or town in city.areas) else headsign
+
+
+def termini(ends, where):
+    """Group route ends ``(place, stop_id, number)`` into termini, each named for the place the
+    routes ending there show on their headsign. ``where`` maps a stop to its point."""
+    def apart(a, b):
+        return min(np.hypot(*np.subtract(where[s], where[t])) for s in a for t in b)
+
+    found = []
+    for place in sorted({p for p, _, _ in ends}):
+        members = [(s, n) for p, s, n in ends if p == place]
+        clusters = []
+        for stop, _ in Counter(s for s, _ in members).most_common():
+            cluster = next((c for c in clusters if apart(c["stops"], [stop]) < TERMINUS_REACH), None)
+            if cluster:
+                cluster["stops"].append(stop)
+            else:
+                clusters.append({"place": place, "stops": [stop]})
+        for c in clusters:
+            c["routes"] = {n for s, n in members if s in c["stops"]}
+        found += clusters
+    found.sort(key=lambda c: (-len(c["routes"]), len(c["place"]), c["place"]))
+    kept = []
+    for c in found:
+        host = next((k for k in kept if (k["place"] in c["place"] or c["place"] in k["place"]) and
+                     apart(k["stops"], c["stops"]) < TERMINUS_MERGE), None)
+        if host:
+            host["stops"] += c["stops"]
+            host["routes"] |= c["routes"]
+        else:
+            kept.append(c)
+    return kept
+
+
+def landmark_kind(tags):
+    if tags.get("amenity") in {"college", "university"}:
+        return "college"
+    if tags.get("amenity") == "school":
+        return "school"
+    if tags.get("amenity") in {"hospital", "clinic"} or "healthcare" in tags:
+        return "health"
+    return "shopping"
+
+
+def outward(line, at, forward, reach):
+    """A route's shape ``line`` beyond distance ``at`` along it, running outwards from there for up
+    to ``reach``: forwards towards its end, or backwards towards its start. None if nothing is beyond."""
+    part = substring(line, at, min(line.length, at+reach)) if forward else substring(line, max(0., at-reach), at)
+    if part.geom_type != "LineString" or part.length < 1:
         return None
-    d = (coords[-1]-coords[0])*(1 if forward else -1)
-    heading = float(np.degrees(np.arctan2(d[1], d[0])))
-    here, back = line.interpolate(at), line.interpolate(at - COURSE if forward else at + COURSE)
-    course = np.degrees(np.arctan2(here.y-back.y, here.x-back.x))
-    return heading, float((heading - course + 180) % 360 - 180)
+    coords = np.asarray(part.coords, dtype=float)
+    return coords if forward else coords[::-1]
+
+
+def leave(coords, distance, frame):
+    """A line running out of the city, ``coords``, up to where it is first ``frame`` from the city's
+    lines; ``distance`` gives points' distances from them. Lines on one road end at one point.
+    Returns the line and whether it was cut short."""
+    d = distance(coords)
+    beyond = np.flatnonzero(d >= frame)
+    if not len(beyond) or beyond[0] == 0:
+        return coords, False
+    k = beyond[0]
+    a, b = coords[k-1], coords[k]
+    lo, hi = 0., 1.
+    for _ in range(24):
+        mid = (lo+hi)/2
+        lo, hi = (lo, mid) if distance((a+(b-a)*mid)[None])[0] >= frame else (mid, hi)
+    return np.vstack([coords[:k], a+(b-a)*hi]), True
+
+
+def end_together(roads, cut, reach=15.):
+    """Roads out along one road end where the first of them is cut short (keys in ``cut``): any
+    other passing within ``reach`` of that end stops there too, so they share one arrowhead. A road
+    ending at its route's own terminus stops no other. Changes ``roads`` and ``cut`` in place."""
+    for _ in range(50):
+        changed = False
+        for a in sorted(cut):
+            end = Point(roads[a][-1])
+            for b, road in roads.items():
+                line = LineString(road)
+                if b == a or np.array_equal(road[-1], roads[a][-1]) or line.distance(end) >= reach:
+                    continue
+                at = line.project(end)
+                keep = np.asarray(substring(line, 0, at).coords)[:-1] if at < line.length-1 else road[:-1]
+                roads[b] = np.vstack([keep, roads[a][-1]])
+                cut.add(b)
+                changed = True
+        if not changed:
+            break
+
+
+def stop_lines(directions, walks, stop_ids):
+    """The line-graph edges each stop may sit on: those of the lines calling there, not merely of
+    one of their colour passing nearby. Where a line ends at a stop, only that line's end, so the
+    line ends at its marker however the layout stretches the street before it."""
+    edges, ends = defaultdict(set), defaultdict(set)
+    for key, d in directions.items():
+        for sid in d["stops"]:
+            edges[sid].update(e for e, _ in walks[key])
+        if walks[key]:
+            ends[d["start"]].update([walks[key][0][0]] if "from" not in d else [])
+            ends[d["end"]].update([walks[key][-1][0]] if "to" not in d else [])
+    return [ends[sid] or edges[sid] for sid in stop_ids]
 
 
 def peg_background(outlines, stations, labels, edges):
     """Points and links for ``network_layout.Pegs``: streets and rail (``outlines``, each an element
-    and its polylines), rail station markers and the labels of streets, places and stations. Marks
-    each element and label with its points; returns ``(points, links)`` and each element's parts."""
+    and its polylines), rail station markers and the labels of streets, places, stations and landmarks.
+    Marks each element and label with its points; returns ``(points, links)`` and each element's parts."""
     points, index, links = [], {}, []
 
     def peg(p):
@@ -118,9 +301,9 @@ def peg_background(outlines, stations, labels, edges):
             links.append((l["peg"], l["tangent"]))
             for i in (l["peg"], l["tangent"]):
                 follow_street(i, 2*PEG_SNAP)
-        elif l["kind"] in ("place", "station"):
+        elif l["kind"] in ("place", "station", "landmark"):
             l["peg"] = peg((l["x"], l["y"]))
-            if l["kind"] == "station":
+            if l["kind"] != "place":
                 follow_street(l["peg"], 80.)
             for d, j in zip(*on_lines.query(points[l["peg"]], k=PLACE_LINKS, distance_upper_bound=PLACE_REACH)):
                 if np.isfinite(d):
@@ -137,7 +320,8 @@ def path_data(coords, tolerance):
     return "M" + " ".join(f"{x:.1f},{y:.1f}" for x, y in line.coords)
 
 
-def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
+def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
+    """Write the map of ``city`` in ``style`` to ``site/maps/`` and the page for every map, ``site/index.html``."""
     def table(name):
         return pd.read_csv(processed / name, dtype=str, keep_default_na=False)
 
@@ -171,6 +355,7 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
     directions = {}
     beyond = {}
     terminals = set()
+    heads = {}
     turns = defaultdict(lambda: defaultdict(set))
     local_ids = set()
     local_routes = defaultdict(set)
@@ -180,8 +365,9 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
         if row.from_city or row.to_city:
             whole = LineString(xy(shapes[row.route_id, row.direction_id]))
             start = whole.project(Point(paths[key][0]))
-            beyond[key] = {"from": continuation(whole, start, False),
-                           "to": continuation(whole, min(whole.length, start+LineString(paths[key]).length), True)}
+            end_at = min(whole.length, start+LineString(paths[key]).length)
+            beyond[key] = {"from": outward(whole, start, False, ROAD) if row.from_city else None,
+                           "to": outward(whole, end_at, True, ROAD) if row.to_city else None}
         stop_ids = list(section_stops(trips[row.rep_trip], row)["stop_id"])
         local_ids.update(stop_ids)
         for stop_id in stop_ids:
@@ -191,6 +377,7 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
             turns[b]["to", c].add(a)
         terminals.update(stop for stop, outside in ((stop_ids[0], row.from_city), (stop_ids[-1], row.to_city))
                          if not outside)
+        heads[key] = headsign_place(row.headsign, city)
         directions[key] = {
             "id": row.rep_trip, "dir": row.direction_id, "start": stop_ids[0], "end": stop_ids[-1],
             "trips": int(row.trips_day), "peak": int(row.trips_07_09), "first": row.first[:5], "last": row.last[:5],
@@ -205,18 +392,27 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
     for (number, trip), direction in directions.items():
         if "to" in direction:
             signed[number].append((direction["dir"], paths[number, trip][-1], direction["to"]))
-    exits = defaultdict(lambda: defaultdict(list))
     for (number, trip), direction in directions.items():
         start = paths[number, trip][0]
         outbound = [(np.hypot(*(point - start)), place) for d, point, place in signed[number] if d != direction["dir"]]
         if "from" in direction and outbound:
             direction["from"] = min(outbound, key=lambda o: o[0])[1]
-        for end, point in (("from", start), ("to", paths[number, trip][-1])):
-            if end in direction:
-                exits[direction[end]["he"]][tuple(point.round(1))].append((number, trip, end))
+    # Each road out runs from the line's end in the city; the map has room for it.
+    city_lines = cKDTree(np.vstack([LineString(p).segmentize(5).coords for p in paths.values()]))
+    capped = set()
+    for key, ends in beyond.items():
+        for end, coords in ends.items():
+            if coords is not None:
+                if LineString(coords).length >= ROAD-1:
+                    capped.add((*key, end))
+                coords[0] = paths[key][-1 if end == "to" else 0]
+                ends[end], short = leave(coords, lambda q: city_lines.query(q)[0], BEYOND+150)
+                if short:
+                    capped.add((*key, end))
     stations = [s for s in stop_table.itertuples(index=False) if s.stop_id in local_ids]
     station_xy = xy([(s.stop_lon, s.stop_lat) for s in stations])
-    extent = np.vstack([*paths.values(), station_xy])
+    extent = np.vstack([*paths.values(), station_xy, *(c for ends in beyond.values() for c in ends.values()
+                                                         if c is not None)])
     origin = np.floor(extent.min(axis=0) - 350)
     width, height = np.ceil(extent.max(axis=0) + 350 - origin).astype(int)
     bounds = (0, 0, width, height)
@@ -231,6 +427,7 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
     osm_data = json.loads(osm.read_text(encoding="utf-8"))
     labels = []
     roads = []
+    place_en = {}
     # Streets and rail, with the polylines that follow the lines (pegs) in layout mode.
     outlines, stations_drawn = [], []
 
@@ -239,13 +436,15 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
 
     for feature in osm_data["elements"]:
         tags = feature.get("tags", {})
-        he, en = tags.get("name:he") or tags.get("name", ""), tags.get("name:en", "")
+        he, en = osm_names(tags)
         if feature["type"] == "node":
             if he and ("place" in tags or tags.get("railway") == "station"):
                 point = screen(xy([(feature["lon"], feature["lat"])]))[0]
                 station = tags.get("railway") == "station"
                 if station:
                     stations_drawn.append((element(rails, "circle", cx=point[0], cy=point[1], r=18), point))
+                elif en:
+                    place_en.setdefault(he, en)
                 label("station" if station else "place", point, he if not station else he + " · רכבת",
                       en if not station else (en + " · Rail").strip(" ·"),
                       major=station or any(name in he for name in city.major))
@@ -275,34 +474,62 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
         elif "waterway" in tags:
             element(land, "path", d=path_data(coords, 3), **{"class": "stream"})
 
+    # Termini, as on the official city maps: where routes end, named as their buses' headsigns name
+    # it, with the routes ending there. Each direction is named by where it goes and comes from.
+    english = {**place_en, **(pd.read_csv(PLACES, dtype=str, keep_default_na=False).set_index("he")["en"].to_dict()
+                              if PLACES.exists() else {})}
+    stop_point = dict(zip((s.stop_id for s in stations), screen(station_xy)))
+    found = termini([(heads[key], d["end"], key[0]) for key, d in directions.items() if "to" not in d], stop_point)
+    for c in found:
+        c["name"] = dict(he=c["place"], en=english.get(c["place"], ""))
+        label("terminus", stop_point[c["stops"][0]], c["place"], c["name"]["en"], stop=c["stops"][0],
+              routes=sorted(c["routes"], key=number_key))
+
+    def terminus_at(stop):
+        here = stop_point[stop]
+        near = [(min(np.hypot(*np.subtract(stop_point[s], here)) for s in c["stops"]), i) for i, c in enumerate(found)]
+        reach, i = min(near, default=(np.inf, None))
+        return found[i]["name"] if reach < TERMINUS_REACH else dict(he=stops_by_id[stop].stop_name,
+                                                                    en=stops_by_id[stop].stop_name_en)
+
+    stops_by_id = {s.stop_id: s for s in stations}
+    for d in directions.values():
+        d["head"], d["origin"] = d.get("to") or terminus_at(d["end"]), d.get("from") or terminus_at(d["start"])
     spines = RoadSpines(roads)
     print(f"Single road strokes: {spines.pair_count} paired carriageway sections.")
 
     paths = {key: screen(points) for key, points in paths.items()}
-    drawn_paths = {key: spines.trace(p) for key, p in paths.items()}
     sites = screen(station_xy)
-    # One arrow per destination and exit: section ends this close together share it.
+    # Where a route ends in the city, its line meets the others ending at the same place.
+    drawn_paths = join_ends({key: spines.trace(p) for key, p in paths.items()},
+                            {(key, i): stop_point[d["start" if i == 0 else "end"]]
+                             for key, d in directions.items() for i, end in ((0, "from"), (-1, "to")) if end not in d},
+                            {key: [stop_point[s] for s in d["stops"]] for key, d in directions.items()})
+    # Each road out follows the road the buses take, snapped to the road's centre line as the city's
+    # lines are, so routes on one road share it, until it is BEYOND from the city's lines.
+    near_city = cKDTree(np.vstack([LineString(p).segmentize(5).coords for p in drawn_paths.values()]))
+    roads_out = {}
+    for key, ends in beyond.items():
+        for end, coords in ends.items():
+            if coords is None:
+                continue
+            traced = np.array(spines.trace(screen(coords)[::-1])[::-1], dtype=float)
+            traced[0] = drawn_paths[key][-1 if end == "to" else 0]
+            road, short = leave(traced, lambda q: near_city.query(q)[0], BEYOND)
+            if len(road) > 1 and LineString(road).length > 1:
+                roads_out[(*key, end)] = road.round(2)
+                if short:
+                    capped.add((*key, end))
+    end_together(roads_out, capped & set(roads_out))
     destinations = defaultdict(set)
-    for place, ends in exits.items():
-        gates = []
-        for point, members in sorted(ends.items(), key=lambda item: -len({m[0] for m in item[1]})):
-            gate = next((g for g in gates if np.hypot(*(np.subtract(g[0], point))) < EXIT_REACH), None)
-            if gate:
-                gate[1].extend(members)
-            else:
-                gates.append((point, list(members)))
-            destinations[place].update(m[0] for m in members)
-        for point, members in gates:
-            courses = [c for c in (beyond[n, t][end] for n, t, end in members) if c is not None]
-            angles = [np.radians(a) for a, _ in courses]
-            heading = np.degrees(np.arctan2(sum(map(np.sin, angles)), sum(map(np.cos, angles)))) if angles else 0.
-            turn = np.mean([t for _, t in courses]) if courses else 0.
-            label("exit", screen(np.array(point)), place, city_en.get(place, ""), heading=round(float(heading), 1),
-                  turn=round(float(turn), 1), routes=sorted({m[0] for m in members}, key=number_key), members=members)
-
+    for (number, _), direction in directions.items():
+        for end in ("from", "to"):
+            if end in direction:
+                destinations[direction[end]["he"]].add(number)
     # Streets: main roads near the city's stops, where no bus line already runs along them.
     # A street name is kept where its street is drawn or where a bus line runs along it.
-    bus = cKDTree(np.vstack([LineString(p).segmentize(4).coords for p in drawn_paths.values()]))
+    bus = cKDTree(np.vstack([LineString(p).segmentize(4).coords for p in [*drawn_paths.values(), *roads_out.values()]]))
+    city_bus = cKDTree(np.vstack([LineString(p).segmentize(4).coords for p in drawn_paths.values()]))
     local_sites = cKDTree(sites)
     drawn = set()
     for (ids, spine), samples in zip(spines.strokes, spines.nodes):
@@ -318,29 +545,53 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
     on_bus = bus.query([(l["x"], l["y"]) for l in labels], distance_upper_bound=LABELLED)[0] < LABELLED
     labels[:] = [l for l, near in zip(labels, on_bus) if l.pop("road", None) in drawn | {None} or near]
     print(f"Streets: {len(drawn)} of {len(roads)} roads drawn.")
+    # Landmarks near the lines, kept apart from the street extract: one per name within 150 m.
+    landmarks = osm.with_name(f"{osm.stem}-landmarks.json")
+    seen = []
+    for feature in json.loads(landmarks.read_text(encoding="utf-8"))["elements"] if landmarks.exists() else []:
+        tags, at = feature.get("tags", {}), feature.get("center", feature)
+        he, en = osm_names(tags)
+        if not he or "lat" not in at:
+            continue
+        point = screen(xy([(at["lon"], at["lat"])]))[0]
+        if city_bus.query(point)[0] > LANDMARK_REACH or any(n == he and np.hypot(*(point-p)) < 150 for n, p in seen):
+            continue
+        seen.append((he, point))
+        kind = landmark_kind(tags)
+        label("landmark", point, he, en, icon=kind,
+              major=kind == "college" or tags.get("amenity") == "hospital" or tags.get("shop") == "mall")
+    print(f"Landmarks: {len(seen)} near the lines.")
 
     # One line graph for the whole network. As on the NYC map, routes of one colour share a
     # single line where they run together; route bullets, arrows and stop lists still identify
-    # each route. Lines take the side of the exit arrow they go on into.
-    going = {key: tuple((direction[end]["he"], beyond[key][end][0]) if end in direction and beyond[key][end] else None
-                        for end in ("from", "to")) for key, direction in directions.items() if key in beyond}
-    edges, walks = line_graph(drawn_paths, family, reach=45, exits=going)
-    stop_groups = [{family[n] for n in local_routes[s.stop_id]} for s in stations]
+    # each route. Each road out is a line of its own, run in turn with its route's city section,
+    # so routes on one road out share it and part where their roads do.
+    chains = [[*([((*key, "from"), True)] if (*key, "from") in roads_out else []), (key, False),
+               *([((*key, "to"), False)] if (*key, "to") in roads_out else [])] for key in directions]
+    edges, walks = line_graph({**drawn_paths, **roads_out}, family, reach=45, chains=[c for c in chains if len(c) > 1])
+
+    def backwards(walk):
+        return [(e, -d) for e, d in reversed(walk)]
+
+    # The city's layout is solved from each direction's city section only; its roads out follow.
+    out_only = {e for k in roads_out for e, _ in walks[k]} - {e for k in directions for e, _ in walks[k]}
+    stop_edges = stop_lines(directions, walks, [s.stop_id for s in stations])
     pegs, peg_paths = peg_background(outlines, stations_drawn, labels, edges)
-    layout, report = build_layout(edges, walks, bounds, sites, stop_groups, style, pegs)
+    layout, report = build_layout(edges, {key: walks[key] for key in directions}, bounds, sites, stop_edges, style, pegs,
+                                  ends=[s.stop_id in terminals for s in stations], skip=out_only)
     layout["stopIds"] = [s.stop_id for s in stations]
-    # Exit arrows start where their routes' lines end in the line graph, and continue those trips' lines.
+    net = Network(edges)
+    street_names, street_edges = street_runs(net.raw, net.edges, roads)
+    # A road out ends in an arrowhead, named for each place the routes there go: one head where routes
+    # on one road out leave the map together, a fork where their roads part.
     ids = [ids for ids, _ in layout["edges"]]
-    for l in labels:
-        if l["kind"] == "exit":
-            ends, at = Counter(), []
-            for number, trip, end in l.pop("members"):
-                e, d = walks[number, trip][0 if end == "from" else -1]
-                vertex = ids[e][0] if (d > 0) == (end == "from") else ids[e][-1]
-                ends[vertex] += 1
-                at.append((vertex, trip, int(end == "to")))
-            l["vertex"] = ends.most_common(1)[0][0]
-            l["trips"] = [[trip, last] for vertex, trip, last in at if vertex == l["vertex"]]
+    heads_out = defaultdict(list)
+    for (number, trip, end) in roads_out:
+        e, d = walks[number, trip, end][-1]
+        heads_out[directions[number, trip][end]["he"], ids[e][-1] if d > 0 else ids[e][0]].append((number, trip, end))
+    for (place, vertex), members in heads_out.items():
+        label("exit", net.raw[vertex], place, city_en.get(place, ""), vertex=vertex,
+              routes=sorted({m[0] for m in members}, key=number_key), trips=[[trip, end] for _, trip, end in members])
     background = (f"background within {max(r['background'] for r in report):.0f} of the lines (95th percentile), "
                   f"{report[-1]['pegged']} street and label points on them.")
     if style == "chicago":
@@ -348,6 +599,12 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
         print(f"Network: {len(edges)} shared edges; Chicago diagram has {grid['octilinear']:.0%} of line length "
               f"octilinear ({grid['failed']} edges off the grid) and {layout['reduction']:.1%} median bend-excess "
               f"reduction on {layout['sample']} local runs; {background}")
+    elif style == "geography":
+        geo = report[-1]
+        print(f"Network: {len(edges)} shared edges; actual geography moves the lines {geo['moved'][0]:.0f} m "
+              f"(median), {geo['moved'][1]:.0f} m (95th percentile) and {geo['moved'][2]:.0f} m at most to keep "
+              f"bundles apart; worst clearance shortfall {geo['detail']['worst']:.1f}, "
+              f"{geo['overview']['violations']} overview conflicts over 10 m; {background}")
     else:
         worst = max(r["detail"]["worst"] for r in report)
         preset = min(report, key=lambda r: abs(r["strength"]-layout["straight"]))
@@ -355,11 +612,14 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
               f"median bend-excess reduction on {layout['sample']} local runs; worst clearance shortfall {worst:.1f}; "
               f"near the preset, {preset['overview']['violations']} overview conflicts over 10 m and local scale "
               f"{preset['scale'][0]:.2f}-{preset['scale'][1]:.2f}x (stretch p95 {preset['stretch']:.2f}); {background}")
-    for key, walk in walks.items():
-        directions[key]["path"] = [(e+1)*d for e, d in walk]
+    for key, direction in directions.items():
+        direction["path"] = [(e+1)*d for e, d in walks[key]]
+        direction["beyond"] = {end: [(e+1)*d for e, d in (backwards(walks[(*key, end)]) if end == "from" else
+                                                          walks[(*key, end)])]
+                               for end in ("from", "to") if (*key, end) in walks}
     for level in ("overview", "detail"):
         group = element(world, "g", id=level)
-        for key in directions:
+        for key in drawing_order(directions, family):
             number, trip = key
             direction = directions[key]
             path = element(group, "path", data_route=number, data_trip=trip,
@@ -389,25 +649,41 @@ def build(processed, osm, families, output, city=DEFAULT, style="nyc"):
     data = dict(date=service_date, w=int(width), h=int(height), colors=colors, family=family, numbers=numbers,
                 lines={n: [v for (r, _), v in directions.items() if r == n] for n in numbers},
                 stops=manifest, labels=labels, layout=layout, pegPaths=peg_paths,
+                streets=dict(names=street_names, edges=street_edges),
+                rules=dict(stops=REAL_STOPS, limited=LIMITED_TRIPS, extent=list(city.extent), passing=list(city.passing),
+                           city=dict(he=city.he, en=city.en),
+                           approved=all(row["status"].startswith("user-approved") for row in family_rows)),
                 destinations={place: dict(en=city_en.get(place, ""), routes=sorted(routes, key=number_key))
                               for place, routes in sorted(destinations.items())})
-    base = Path(__file__).with_name("atlas")
-    template = (base / "page.html").read_text(encoding="utf-8")
-    css = (base / "style.css").read_text(encoding="utf-8")
-    css += ":root{" + "".join(f"--cp-family-{i}:{color};" for i, color in enumerate(colors)) + "}"
+    # The family colours are this city's; the rest of the page is shared.
+    css = ":root{" + "".join(f"--cp-family-{i}:{color};" for i, color in enumerate(colors)) + "}"
     css += "".join(f".f{i}{{--line:var(--cp-family-{i})}}" for i in range(len(colors)))
-    script = "\n".join((base / name).read_text(encoding="utf-8") for name in ("network.js", "map.js"))
-    options = "".join(f'<option value="{other.page_for(style).name}"{" selected" if other == city else ""}>'
-                      f'{escape(other.he)} · {escape(other.en)}</option>' for other in CITIES.values())
-    styles = "".join(f'<option value="{city.page_for(s).name}"{" selected" if s == style else ""}>{escape(he)} · '
-                     f'{escape(en)}</option>' for s, (he, en) in STYLES.items())
-    parts = dict(STYLE=css, MAP=ET.tostring(svg, encoding="unicode"), SCRIPT=script, CITY_HE=escape(city.he),
-                 CITY_EN=escape(city.en), MARK=escape(city.he[0]), CITIES=options, STYLES=styles,
-                 DATA=json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(re.sub(r"<!--([A-Z_]+)-->", lambda m: parts[m[1]], template), encoding="utf-8")
-    print(f"{output}: {len(numbers)} local routes, {len(paths)} directions, {len(manifest)} stops, "
+    target = Path(site)/city.map_file(style)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    page = dict(css=css, svg=ET.tostring(svg, encoding="unicode"), data=data)
+    target.write_text("window.atlasPage=" + json.dumps(page, ensure_ascii=False, separators=(",", ":")) + ";\n",
+                      encoding="utf-8")
+    write_page(site)
+    print(f"{target}: {len(numbers)} local routes, {len(paths)} directions, {len(manifest)} stops, "
           f"{len(destinations)} destinations beyond the city; service date {service_date}.")
+
+
+def write_page(site):
+    """The one page for every map, ``site/index.html``. Its query names the city and style, as in
+    ``index.html?city=karmiel&style=chicago``, then the selection; it loads that map's data file."""
+    base = Path(__file__).with_name("atlas")
+    config = dict(city=DEFAULT.slug, style=DEFAULT_STYLE,
+                  cities=[dict(slug=c.slug, he=c.he, en=c.en) for c in CITIES.values()],
+                  styles=[dict(slug=s, he=he, en=en) for s, (he, en) in STYLES.items()],
+                  maps={c.slug: {s: c.map_file(s).as_posix() for s in STYLES} for c in CITIES.values()})
+    parts = dict(STYLE=(base / "style.css").read_text(encoding="utf-8"),
+                 SCRIPT="\n".join((base / name).read_text(encoding="utf-8") for name in ("network.js", "map.js", "loader.js")),
+                 CONFIG=json.dumps(config, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
+    text = re.sub(r"<!--([A-Z_]+)-->", lambda m: parts[m[1]], (base / "page.html").read_text(encoding="utf-8"))
+    page = Path(site)/"index.html"
+    # Builds of several maps at once all write the same page.
+    if not page.exists() or page.read_text(encoding="utf-8") != text:
+        page.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":
@@ -416,10 +692,12 @@ if __name__ == "__main__":
     parser.add_argument("--processed", type=Path, help="Default: data/processed/<city>")
     parser.add_argument("--osm", type=Path, help="Default: data/raw/osm-<city>.json")
     parser.add_argument("--families", type=Path, help="Default: config/families/<city>.csv")
-    parser.add_argument("--output", type=Path, help="Default: output/<city>.html, or output/<city>-chicago.html")
-    parser.add_argument("--style", choices=sorted(STYLES), default="nyc",
-                        help="nyc: geographic, after the NYC subway map; chicago: octilinear, after the CTA 'L' diagram")
+    parser.add_argument("--site", type=Path, default=Path("output"),
+                        help="Where index.html and maps/<city>-<style>.js are written (default: output)")
+    parser.add_argument("--style", choices=sorted(STYLES), default=DEFAULT_STYLE,
+                        help="nyc: geographic, after the NYC subway map; chicago: octilinear, after the CTA 'L' "
+                             "diagram; geography: true positions, lines moved only to keep bundles apart")
     args = parser.parse_args()
     city = CITIES[args.city]
     build(args.processed or city.processed, args.osm or city.osm, args.families or city.families,
-          args.output or city.page_for(args.style), city, args.style)
+          args.site, city, args.style)

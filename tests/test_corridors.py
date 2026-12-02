@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pandas as pd
 from shapely.geometry import LineString
 
+from scripts.cities import CITIES
 from scripts.corridors import (
     ITM, RoadSegment, Sample, city_section, classify_routes, compare_stops, consolidate_corridors, families,
     match_shape, road_usage,
@@ -33,6 +34,45 @@ class RouteClassificationTests(unittest.TestCase):
         self.assertEqual(result.loc["whole", "to_city"], "")
         self.assertEqual(result.loc["leaving", ["from_city", "to_city", "section_first", "section_last"]].tolist(),
                          ["", "ירושלים", 0, 3])
+
+    def test_stops_on_a_highway_through_the_city_do_not_make_a_route_local(self):
+        real, rail = ("", ""), "ת. רכבת כרמיאל/רציפים"
+        trips = {
+            # Highway 85 junctions and two stops in town: an intercity route passing by.
+            "passing": [("85", ""), ("85", ""), ("85", ""), ("", rail), ("דרור", ""), (None, "")],
+            # Junction stops do not stop three in town, the rail station among them, from counting;
+            # the line still runs to them.
+            "through": [("85", ""), ("", rail), ("החרושת", ""), ("הנפח", ""), ("85", ""), (None, "")],
+        }
+        routes = pd.DataFrame([{"rep_trip": trip, "short_name": trip, "trips_day": "20"} for trip in trips])
+        stops = pd.DataFrame([
+            {"trip_id": trip, "stop_sequence": sequence, "city": "כרמיאל" if street is not None else "צפת",
+             "street": street or "", "stop_name": name, "pickup_type": real[0], "drop_off_type": real[1]}
+            for trip, calls in trips.items() for sequence, (street, name) in enumerate(calls)
+        ])
+        result = classify_routes(routes, stops, CITIES["karmiel"]).set_index("rep_trip")
+        self.assertEqual(result["kind"].to_dict(), {"passing": "intercity", "through": "urban"})
+        self.assertEqual(result.loc["through", ["section_first", "section_last"]].tolist(), [0, 4])
+
+    def test_a_limited_run_to_or_from_a_school_is_left_out(self):
+        real = ("", "")
+        trips = {
+            # Once a day from a school, and once a day to one: school runs.
+            "from-school": (1, ["בי''ס הדקל/הברושים", "a", "b", "c"]),
+            "to-school": (2, ["a", "b", "c", "הגליל/בית ספר מוריה"]),
+            # A full-service route ending at a school stop, and a limited one elsewhere, stay.
+            "busy": (32, ["a", "b", "c", "בית ספר מאר אליאס"]),
+            "quiet": (1, ["a", "b", "c", "d"]),
+        }
+        routes = pd.DataFrame([{"rep_trip": trip, "short_name": trip, "trips_day": str(n)} for trip, (n, _) in trips.items()])
+        stops = pd.DataFrame([
+            {"trip_id": trip, "stop_sequence": sequence, "city": "כרמיאל", "stop_name": name,
+             "pickup_type": real[0], "drop_off_type": real[1]}
+            for trip, (_, names) in trips.items() for sequence, name in enumerate(names)
+        ])
+        result = classify_routes(routes, stops, CITIES["karmiel"]).set_index("rep_trip")
+        self.assertEqual(result["kind"].to_dict(),
+                         {"from-school": "school", "to-school": "school", "busy": "urban", "quiet": "urban"})
 
     def test_a_leaving_route_is_cut_at_its_last_city_stop_even_where_it_doubles_back(self):
         # Out along a street and back along it, then away north; the last city stop is on the way back,

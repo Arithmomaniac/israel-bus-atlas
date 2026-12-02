@@ -32,6 +32,7 @@ are pegged to the lines where they meet them (``Pegs``).
 """
 
 import base64
+from collections import defaultdict
 
 import numpy as np
 from scipy.ndimage import gaussian_filter
@@ -425,15 +426,15 @@ class Problem:
         return report(X, measure, self.rules)
 
 
-def layout_network(net, bounds, trips, strengths, stops):
+def layout_network(net, bounds, trips, strengths, stops, enlarge=True):
     """Line positions and the background warp at each straightening strength, each solve
-    starting from the previous one."""
+    starting from the previous one. Without ``enlarge`` no neighbourhood is drawn larger."""
     mesh = Mesh((bounds[0]-ROOM, bounds[1]-ROOM, bounds[2]+ROOM, bounds[3]+ROOM))
     measure = net.distances(net.raw, trips)
     triples = bends(net, trips)
     content = built_up(mesh, net.raw)
     busy = content > .5
-    expand = enlargement(mesh, net, stops, busy)
+    expand = enlargement(mesh, net, stops, busy) if enlarge else np.zeros(content.shape)
     X, dU = net.raw, np.zeros((mesh.size, 2))
     for i, strength in enumerate(strengths):
         problem = Problem(net, mesh, triples, strength, content, expand)
@@ -472,13 +473,15 @@ def attach(net, c, X, points, allowed, reach=150., cap=30.):
 
 
 def carry(net, X, seg, along, side, cap=30.):
-    """Positions at layout ``X`` of points found by ``nearest_segments`` (NaN where none)."""
+    """Positions at layout ``X`` of points found by ``nearest_segments`` (NaN where none).
+    ``cap`` limits how far each sits beside its line: one value, or one per point."""
     out = np.full((len(seg), 2), np.nan)
     on = seg >= 0
     p, q = net.segments[seg[on]].T
     e = X[q]-X[p]
     normal = np.column_stack((-e[:, 1], e[:, 0]))/np.maximum(np.linalg.norm(e, axis=1), 1e-9)[:, None]
-    out[on] = X[p]+along[on, None]*e+np.clip(side[on], -cap, cap)[:, None]*normal
+    limit = np.broadcast_to(np.asarray(cap, dtype=float), side.shape)[on]
+    out[on] = X[p]+along[on, None]*e+np.clip(side[on], -limit, limit)[:, None]*normal
     return out
 
 
@@ -571,25 +574,88 @@ def _quarters(values, dtype):
     return base64.b64encode(values.astype(dtype).tobytes()).decode("ascii")
 
 
-def build_layout(edges, trips, bounds, stops, stop_groups, style="nyc", pegs=None):
+def build_layout(edges, trips, bounds, stops, stop_edges, style="nyc", pegs=None, ends=None, skip=()):
     """Positions for the browser at each straightening level, which it blends linearly.
 
-    ``edges, trips`` come from ``line_graph``. ``stops`` are raw stop positions and
-    ``stop_groups`` the families serving each stop; a stop with none follows the background
-    field. ``pegs`` are optional ``(points, links)`` for ``Pegs``. Positions are quarter units:
-    raw vertices unsigned, raw pegs signed 32-bit, everything else as signed offsets from raw.
+    ``edges, trips`` come from ``line_graph``. ``stops`` are raw stop positions and ``stop_edges``
+    the edges each may sit on, those of the trips calling there; a stop with none follows the
+    background field. A stop flagged in ``ends``, where a line ends, sits on its line rather than
+    beside it, so the line ends at it. ``pegs`` are optional ``(points, links)`` for ``Pegs``. Edges
+    in ``skip``, the roads out of the city, follow its lines rather than being solved with them.
+    Positions are quarter units: raw vertices unsigned, raw pegs signed 32-bit, everything else
+    as signed offsets from raw.
     In the ``chicago`` style the last levels are octilinear and the slider's default is the last.
+    The ``geography`` style has one level, solved with no straightening and no enlargement: the
+    lines keep their true positions except where bundles must move apart to keep clear.
     """
     net = Network(edges)
     stops = np.asarray(stops, dtype=float)
-    allowed = [{e for e, g in enumerate(net.groups) if set(g) & set(groups)} for groups in stop_groups]
+    allowed = [set(e) for e in stop_edges]
     trips = list(trips.values())
     pegged = Pegs(net, *pegs) if pegs is not None else None
-    solved = (chicago_network(net, bounds, trips, stops) if style == "chicago"
-              else layout_network(net, bounds, trips, STRENGTHS, stops))
+    # The roads out of the city are not solved with its lines, which they would pull out of shape:
+    # they follow them as streets do, riding a line where they run along it and easing back to the
+    # background further out. Where a road out leaves a city edge, that edge is solved whole, as it
+    # would be with no road out there, and the vertex where it leaves is placed along it.
+    chains = city_chains(net, skip)
+    city = net
+    if skip:
+        def polyline(parts):
+            out = []
+            for e, sign in parts:
+                verts = np.asarray(edges[e][0], dtype=float)[::sign]
+                out.extend(verts if not out else verts[1:])
+            return np.array(out)
+        city = Network([(polyline(parts), groups) for parts, groups in chains])
+        arc = lambda P: (lambda c: c/max(c[-1], 1e-9))(np.concatenate(([0.], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1)))))
+        dst, lo, hi, w = [], [], [], []
+        for k, (parts, _) in enumerate(chains):
+            nid, cid = chain_ids(net, parts), city.edges[k]
+            s_net, s_city = arc(net.raw[nid]), arc(city.raw[cid])
+            j = np.clip(np.searchsorted(s_city, s_net, side="right")-1, 0, len(cid)-2)
+            dst.append(nid)
+            lo.append(cid[j])
+            hi.append(cid[j+1])
+            w.append(np.clip((s_net-s_city[j])/np.maximum(s_city[j+1]-s_city[j], 1e-9), 0, 1))
+        dst, lo, hi, w = (np.concatenate(a) for a in (dst, lo, hi, w))
+    # Each trip's runs over the city's edges: a run ends where the trip leaves them or walks only
+    # part of a joined edge, as a road out's route does where its road leaves the city's lines.
+    where = {e: (k, i, sign) for k, (parts, _) in enumerate(chains) for i, (e, sign) in enumerate(parts)}
+    runs = []
+    for steps in trips:
+        steps, run, j = list(steps), [], 0
+        while j < len(steps):
+            e, d = steps[j]
+            if e in where:
+                k, i, sign = where[e]
+                parts = chains[k][0] if d*sign > 0 else chains[k][0][::-1]
+                if i == (0 if d*sign > 0 else len(parts)-1) and [s[0] for s in steps[j:j+len(parts)]] == [p[0] for p in parts]:
+                    run.append((k, d*sign))
+                    j += len(parts)
+                    continue
+            if run:
+                runs.append(run)
+                run = []
+            j += 1
+        if run:
+            runs.append(run)
+    out = np.unique(np.concatenate([net.edges[e] for e in skip])) if skip else np.empty(0, dtype=int)
+    local = {v: i for i, v in enumerate(out)}
+    roads = Pegs(city, net.raw[out], [(local[a], local[b]) for e in skip
+                                      for a, b in zip(net.edges[e][:-1], net.edges[e][1:])]) if skip else None
+    solved = (chicago_network(city, bounds, runs, stops) if style == "chicago"
+              else layout_network(city, bounds, runs, (0.,), stops, enlarge=False) if style == "geography"
+              else layout_network(city, bounds, runs, STRENGTHS, stops))
+    cap = np.where(ends, 0., 30.) if ends is not None else 30.
     levels, positions, report = [], [], []
-    for strength, X, warp, info in solved:
-        placed = attach(net, net.raw, X, stops, allowed)
+    for strength, solution, warp, info in solved:
+        X = net.raw.copy()
+        if roads is not None:
+            X[out] = roads.place(solution, warp)
+            X[dst] = (1-w)[:, None]*solution[lo]+w[:, None]*solution[hi]
+        else:
+            X = solution.copy()
+        placed = attach(net, net.raw, X, stops, allowed, cap=cap)
         on = ~np.isnan(placed[:, 0])
         field = fit_field(bounds, np.vstack((net.raw, stops[on])), np.vstack((X, placed[on])), warp, FIELD_STEP)
         placed[~on] = field.warp(stops[~on])
@@ -599,10 +665,16 @@ def build_layout(edges, trips, bounds, stops, stop_groups, style="nyc", pegs=Non
             levels[-1]["pegs"] = _quarters(pegged.place(X, field.warp)-pegged.points, "<i2")
         positions.append(X)
         background = np.linalg.norm(field.warp(net.raw)-X, axis=1)
-        report.append(dict(strength=strength, background=float(np.percentile(background, 95)), **info))
+        moved = np.linalg.norm(X-net.raw, axis=1)
+        report.append(dict(strength=strength, background=float(np.percentile(background, 95)),
+                           moved=[float(np.percentile(moved, q)) for q in (50, 95, 100)], **info))
     layout = dict(vertices=_quarters(net.raw, "<u2"), edges=[[ids.tolist(), groups]
                                                              for ids, groups in zip(net.edges, net.groups)],
-                  levels=levels, segmentLength=FIELD_STEP, **calibrate(net, net.raw, positions))
+                  levels=levels, segmentLength=FIELD_STEP)
+    if style == "geography":
+        layout.update(style="geography", straight=0., sample=0, reduction=0., reductions=[0.])
+    else:
+        layout.update(calibrate(net, net.raw, positions, chains=chains))
     if pegged is not None:
         layout["pegs"] = _quarters(pegged.points, "<i4")
         report[-1]["pegged"] = int(pegged.anchored.sum())
@@ -611,9 +683,11 @@ def build_layout(edges, trips, bounds, stops, stop_groups, style="nyc", pegs=Non
     return layout, report
 
 
-def calibrate(net, c, positions, target=.60):
-    """Median reduction in excess length over long local edges, along the blended slider."""
-    runs = [ids for ids, groups in zip(net.edges, net.groups) if groups]
+def calibrate(net, c, positions, target=.60, chains=None):
+    """Median reduction in excess length over long local edges, along the blended slider. With
+    ``chains`` from ``city_chains``, an edge split only where a road out leaves it counts whole."""
+    runs = ([chain_ids(net, parts) for parts, groups in chains if groups] if chains is not None
+            else [ids for ids, groups in zip(net.edges, net.groups) if groups])
     runs = [ids for ids in runs if np.linalg.norm(np.diff(c[ids], axis=0), axis=1).sum() >= 350 and
             .025 <= excess_length(c[ids]) <= .65]
     base = np.array([excess_length(c[ids]) for ids in runs])
@@ -635,3 +709,55 @@ def calibrate(net, c, positions, target=.60):
             break
     strength = round(strength, 3)
     return dict(straight=strength, sample=len(runs), reduction=reduction(strength), reductions=reductions)
+
+
+def city_chains(net, skip=()):
+    """The city's edges for solving its layout, each as ``([(edge, ±1), ...], groups)``: every edge
+    not in ``skip`` (the roads out), joined end to end with the next where a road out leaving there
+    is all that splits them, with the groups they have in common. -1 walks an edge backwards."""
+    kept = [e for e in range(len(net.edges)) if e not in skip]
+    at, leaving = defaultdict(list), defaultdict(set)
+    for e in kept:
+        for v in {int(net.edges[e][0]), int(net.edges[e][-1])}:
+            at[v].append(e)
+    for e in skip:
+        for v in (int(net.edges[e][0]), int(net.edges[e][-1])):
+            leaving[v].update(net.groups[e])
+
+    def joins(v):
+        pair = at[v]
+        if v not in leaving or len(pair) != 2:
+            return False
+        a, b = (set(net.groups[e]) for e in pair)
+        return bool(a & b) and a-leaving[v] == b-leaving[v]
+
+    seen, chains = set(), []
+    for e in kept:
+        if e in seen:
+            continue
+        seen.add(e)
+        parts = [(e, 1)]
+        for forward in (True, False):
+            while True:
+                last, sign = parts[-1] if forward else parts[0]
+                ids = net.edges[last][::sign]
+                v = int(ids[-1] if forward else ids[0])
+                f = next((f for f in at[v] if f not in seen), None) if joins(v) else None
+                if f is None:
+                    break
+                seen.add(f)
+                if forward:
+                    parts.append((f, 1 if int(net.edges[f][0]) == v else -1))
+                else:
+                    parts.insert(0, (f, 1 if int(net.edges[f][-1]) == v else -1))
+        chains.append((parts, [g for g in net.groups[e] if all(g in net.groups[f] for f, _ in parts)]))
+    return chains
+
+
+def chain_ids(net, parts):
+    """The vertex ids along a chain of ``city_chains``."""
+    ids = []
+    for e, sign in parts:
+        part = net.edges[e][::sign]
+        ids.extend(part if not ids else part[1:])
+    return np.array(ids)

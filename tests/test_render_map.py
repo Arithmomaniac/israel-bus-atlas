@@ -1,22 +1,112 @@
 import unittest
 
+import numpy as np
+from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
-from scripts.render_map import continuation
+from scripts.cities import CITIES
+from scripts.render_map import (drawing_order, end_together, headsign_place, leave, osm_names, outward, road_name,
+                                stop_lines, street_runs, termini)
 
 
-class ExitTests(unittest.TestCase):
-    def test_an_exit_points_where_the_route_ends_not_where_it_first_turns(self):
-        # East out of the city for 300 m, then 3 km south (down the map) to its terminus.
-        shape = LineString([(0, 0), (500, 0), (800, 0), (800, 3000)])
-        heading, turn = continuation(shape, 500, True)
-        self.assertAlmostEqual(heading, 84.3, delta=.1)
-        self.assertAlmostEqual(turn, 84.3, delta=.1)
-        # Leaving backwards from the corner, the route heads north and its start lies west: a left turn.
-        heading, turn = continuation(shape, 800, False)
-        self.assertAlmostEqual(abs(heading), 180, delta=.1)
-        self.assertAlmostEqual(turn, -90, delta=.1)
-        self.assertIsNone(continuation(shape, shape.length, True))
+class StopLineTests(unittest.TestCase):
+    def test_a_stop_where_a_line_ends_sits_on_its_end_and_others_on_the_lines_calling(self):
+        # Route 1 ends at "big", where routes 2 and 3, from and to beyond the city, call too.
+        directions = {("1", "a"): {"stops": ["x", "big"], "start": "x", "end": "big"},
+                      ("2", "a"): {"stops": ["y", "mid", "big", "z"], "start": "y", "end": "z", "from": {}, "to": {}},
+                      ("3", "a"): {"stops": ["big", "mid"], "start": "big", "end": "mid", "from": {}, "to": {}}}
+        walks = {("1", "a"): [(0, 1), (1, 1)], ("2", "a"): [(2, 1), (1, -1), (3, 1)], ("3", "a"): [(1, 1), (2, -1)]}
+        self.assertEqual(stop_lines(directions, walks, ["big", "mid", "x"]), [{1}, {1, 2, 3}, {0}])
+
+
+class RoadOutTests(unittest.TestCase):
+    def test_a_road_out_runs_outwards_from_either_end_of_the_city_section(self):
+        shape = LineString([(0, 0), (1000, 0), (1000, 3000)])
+        out = outward(shape, 1000, True, 2000)
+        self.assertEqual(out[0].tolist(), [1000, 0])
+        self.assertAlmostEqual(LineString(out).length, 2000)
+        back = outward(shape, 1000, False, 500)
+        self.assertEqual((back[0].tolist(), back[-1].tolist()), ([1000, 0], [500, 0]))
+        self.assertIsNone(outward(shape, shape.length, True, 2000))
+
+    def test_a_road_out_ends_where_it_is_a_frame_from_the_city(self):
+        city = cKDTree([(x, 0) for x in range(0, 1001, 5)])
+        distance = lambda q: city.query(q)[0]
+        road, short = leave(np.array([(1000, 0), (1000, 400), (1000, 2000)], dtype=float), distance, 1000)
+        self.assertTrue(short)
+        np.testing.assert_allclose(road[-1], (1000, 1000), atol=.01)
+        self.assertFalse(leave(np.array([(1000, 0), (1000, 400)], dtype=float), distance, 1000)[1])
+
+    def test_roads_on_one_road_end_where_the_first_leaves_the_map_but_a_terminus_stops_none(self):
+        roads = {"cut": np.array([(0, 0), (900, 0)], dtype=float), "on": np.array([(0, 5), (1500, 5)], dtype=float),
+                 "beside": np.array([(0, -8), (901, 2)], dtype=float), "terminus": np.array([(0, -5), (300, -5)], dtype=float),
+                 "away": np.array([(0, 0), (0, 900)], dtype=float)}
+        cut = {"cut"}
+        end_together(roads, cut)
+        for key in ("on", "beside"):
+            self.assertEqual(roads[key][-1].tolist(), [900, 0])
+        self.assertEqual(roads["on"][0].tolist(), [0, 5])
+        self.assertEqual(roads["terminus"][-1].tolist(), [300, -5])
+        self.assertEqual(roads["away"][-1].tolist(), [0, 900])
+        self.assertEqual(cut, {"cut", "on", "beside"})
+
+
+class NameTests(unittest.TestCase):
+    def test_names_are_hebrew_or_english_never_arabic(self):
+        self.assertEqual(osm_names({"name": "שדרות נשיאי ישראל", "name:en": "Nesi'ei Israel"}),
+                         ("שדרות נשיאי ישראל", "Nesi'ei Israel"))
+        self.assertEqual(osm_names({"name": "شارع الشاغور", "name:he": "רחוב השאגור"}), ("רחוב השאגור", ""))
+        self.assertEqual(osm_names({"name": "شارع 1", "name:en": "Street 1"}), ("Street 1", ""))
+        self.assertEqual(osm_names({"name": "شارع 1"}), ("", ""))
+        self.assertEqual(road_name({"name": "شارع 1", "ref": "784"}), ("כביש 784", "Road 784"))
+        self.assertIsNone(road_name({"name": "شارع 1"}))
+
+class TerminusTests(unittest.TestCase):
+    def test_a_headsign_drops_the_town_only_inside_the_city(self):
+        karmiel = CITIES["karmiel"]
+        self.assertEqual(headsign_place("כרמיאל_תחנת הרכבת", karmiel), "תחנת הרכבת")
+        self.assertEqual(headsign_place("רמת נבון", karmiel), "רמת נבון")
+        self.assertEqual(headsign_place("עפולה_תחנה מרכזית", karmiel), "עפולה_תחנה מרכזית")
+        self.assertEqual(headsign_place('מפעלי נחם הר טוב_א"ת הרטוב א', CITIES["beit-shemesh"]), 'א"ת הרטוב א')
+
+    def test_ends_named_alike_share_a_terminus_but_neighbours_keep_their_names(self):
+        where = {"a": (0, 0), "b": (300, 0), "c": (0, 250), "d": (5000, 0), "e": (0, 350)}
+        found = termini([("קנה בושם", "a", "11"), ("קנה בושם", "a", "16"), ("קנה בושם חפציבה", "b", "6"),
+                         ("רמת אבי עזרי", "c", "5"), ("קנה בושם", "d", "1"), ("רמת בית שמש ד", "e", "2")], where)
+        self.assertEqual(sorted((c["place"], c["stops"][0], sorted(c["routes"])) for c in found), [
+            ("קנה בושם", "a", ["11", "16", "6"]), ("קנה בושם", "d", ["1"]),
+            ("רמת אבי עזרי", "c", ["5"]), ("רמת בית שמש ד", "e", ["2"])])
+
+
+class StreetTests(unittest.TestCase):
+    def test_each_stretch_of_line_is_named_for_the_road_running_with_it(self):
+        import numpy as np
+        east = [(14.*k, 0.) for k in range(11)]
+        north = [(200., 14.*k) for k in range(6)]
+        alone = [(0., 300.), (14., 300.), (28., 300.)]
+        raw = np.array(east+north+alone)
+        edges = [np.arange(11), np.arange(11, 17), np.arange(17, 20)]
+        roads = [({"name": "Main", "name:en": "Main St"}, LineString([(-10, 5), (210, 5)])),
+                 # A cross street is not the line's street, even where it is nearer.
+                 ({"name": "Cross"}, LineString([(70, -50), (70, 50)])),
+                 # Nor is a spur the line runs along for two segments, between stretches of Main.
+                 ({"name": "Spur"}, LineString([(56, 0), (80, 0)])),
+                 ({"highway": "service"}, LineString([(-10, 1), (210, 1)])),
+                 ({"ref": "38;3855"}, LineString([(203, -20), (203, 100)]))]
+        names, runs = street_runs(raw, edges, roads)
+        named = [[(n, names[i] if i >= 0 else None) for n, i in edge] for edge in runs]
+        self.assertEqual(named, [[(10, ["Main", "Main St"])], [(5, ["כביש 38", "Road 38"])], [(2, None)]])
+
+
+class DrawingOrderTests(unittest.TestCase):
+    def test_busier_family_goes_over_and_full_service_over_limited(self):
+        directions = {("1", "a"): {"trips": 40, "limited": False}, ("1", "b"): {"trips": 38, "limited": False},
+                      ("2", "c"): {"trips": 30, "limited": False}, ("12", "d"): {"trips": 30, "limited": False},
+                      ("5", "e"): {"trips": 60, "limited": False}, ("7", "f"): {"trips": 90, "limited": True}}
+        family = {"1": 0, "2": 1, "12": 1, "5": 2, "7": 2}
+        # Families by trips a day: 0 has 78, 1 has 60, 2 has 150; route 7 is limited, though busier.
+        self.assertEqual(drawing_order(directions, family),
+                         [("2", "c"), ("12", "d"), ("1", "b"), ("1", "a"), ("7", "f"), ("5", "e")])
 
 
 if __name__ == "__main__":

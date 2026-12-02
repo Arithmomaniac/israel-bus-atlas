@@ -24,3 +24,19 @@ test("lanes turning together through a junction stay one lane apart, like nested
   assert.ok(turn.length > 5);
   for (const p of turn) assert.ok(Math.abs(distance(p, inner)-spec.pitch) < .1*spec.pitch, `${p} ${distance(p, inner)}`);
 });
+
+test("a route's two directions on one lane dash in step, and each line's dashes reach its ends", () => {
+  const dash = [22, 14];
+  const out = drawTrip(graph, steps, 0, dash), back = drawTrip(graph, [[1, -1], [0, -1]], 0, dash);
+  const pieces = d => d.split("M").filter(Boolean).map(s => s.match(/-?[\d.]+,-?[\d.]+/g).map(p => p.split(",").map(Number)));
+  const ends = d => pieces(d).map(p => [p[0], p.at(-1)].sort((a, b) => a[0]-b[0] || a[1]-b[1]));
+  const near = (p, q) => Math.hypot(p[0]-q[0], p[1]-q[1]) < 1;
+  const theirs = ends(back.dashed);
+  const mine = ends(out.dashed);
+  assert.ok(mine.length > 10);
+  for (const [a, b] of mine) assert.ok(theirs.some(([c, d]) => near(a, c) && near(b, d)), `${a} ${b}`);
+  for (const trip of [out, back]) {
+    assert.ok(near(pieces(trip.dashed)[0][0], trip.points[0]));
+    assert.ok(near(pieces(trip.dashed).at(-1).at(-1), trip.points.at(-1)));
+  }
+});

@@ -1,0 +1,1760 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>מפת אוטובוסים · Bus atlas</title>
+<script>
+  (() => {
+    const param = new URLSearchParams(window.location.search).get("scoutTheme");
+    const theme =
+      param || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.setAttribute("data-theme", theme);
+  })();
+</script>
+<style>:root {
+  color-scheme: light;
+  --cp-bg: #f7f4ef;
+  --cp-bg-elevated: #fcfbf8;
+  --cp-surface: #ffffff;
+  --cp-surface-soft: #f5f5f5;
+  --cp-border: #dedede;
+  --cp-border-strong: #919191;
+  --cp-text: #242424;
+  --cp-text-muted: #5c5c5c;
+  --cp-text-soft: #6f6f6f;
+  --cp-accent: #b11f4b;
+  --cp-accent-hover: #9a1a41;
+  --cp-accent-soft: rgba(177, 31, 75, 0.08);
+  --cp-accent-fg: #ffffff;
+  --cp-success: #16a34a;
+  --cp-danger: #dc2626;
+  --cp-warning: #f59e0b;
+  --cp-link: #0078d4;
+  --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.12);
+  --cp-overlay: rgba(255, 255, 255, 0.8);
+  --cp-panel: rgba(255, 255, 255, 0.86);
+  --cp-panel-strong: rgba(255, 255, 255, 0.96);
+  --cp-sheen: rgba(255, 255, 255, 0.55);
+  --cp-highlight: rgba(177, 31, 75, 0.12);
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --cp-bg: #3d3b3a;
+  --cp-bg-elevated: #343231;
+  --cp-surface: #292929;
+  --cp-surface-soft: #2e2e2e;
+  --cp-border: #474747;
+  --cp-border-strong: #5f5f5f;
+  --cp-text: #dedede;
+  --cp-text-muted: #919191;
+  --cp-text-soft: #b0b0b0;
+  --cp-accent: #fd8ea1;
+  --cp-accent-hover: #fb7b91;
+  --cp-accent-soft: rgba(253, 142, 161, 0.14);
+  --cp-accent-fg: #1a1a1a;
+  --cp-success: #4ade80;
+  --cp-danger: #f87171;
+  --cp-warning: #fbbf24;
+  --cp-link: #4da6ff;
+  --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+  --cp-overlay: rgba(41, 41, 41, 0.88);
+  --cp-panel: rgba(41, 41, 41, 0.72);
+  --cp-panel-strong: rgba(41, 41, 41, 0.96);
+  --cp-sheen: rgba(255, 255, 255, 0.04);
+  --cp-highlight: rgba(253, 142, 161, 0.12);
+}
+:root {--cp-ink-dark:#101010; --cp-ink-light:#ffffff}
+* {box-sizing:border-box}
+body {margin:0; height:100vh; height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr) auto; font:14px/1.38 "Segoe UI",Aptos,Calibri,-apple-system,BlinkMacSystemFont,sans-serif; background:var(--cp-bg); color:var(--cp-text)}
+button, input, select {font:inherit; color:inherit}
+button,summary,select {cursor:pointer}
+button {background:var(--cp-surface); border:1px solid var(--cp-border); border-radius:8px}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,#atlas:focus-visible {outline:3px solid var(--cp-link); outline-offset:-2px}
+header,footer {display:flex; align-items:center; gap:14px; background:var(--cp-surface); padding:12px 20px}
+header {border-bottom:3px solid var(--cp-text)}
+h1,h2,p {margin:0}
+h1 {font-size:clamp(19px,2.3vw,30px); letter-spacing:-.025em; line-height:1.05}
+.mark {border-radius:50%; color:var(--cp-accent-fg); background:var(--cp-accent); width:44px; height:44px; text-align:center; font-size:32px; font-weight:800; line-height:1.2}
+.subtitle {font-weight:600; color:var(--cp-text-muted); font-size:14px}
+.edition {text-align:right; white-space:nowrap; font:600 10px/1.55 Consolas,monospace; letter-spacing:.12em}
+.city-pick,.style-pick {font-size:12px; font-weight:700; white-space:nowrap}
+.city-pick {margin-left:auto}
+#city,#style {width:auto; padding:4px 6px; font-weight:600}
+main {min-height:0; display:grid; grid-template-columns:clamp(245px,23vw,320px) minmax(0,1fr); position:relative}
+aside {overflow:auto; overscroll-behavior:contain; background:var(--cp-bg-elevated); border-right:1px solid var(--cp-border)}
+.guide-content {padding:20px}
+.eyebrow {font-size:10px; font-weight:700; letter-spacing:.13em; color:var(--cp-text-muted)}
+h2,.heading {display:block; font-weight:700; font-size:22px; margin:10px 0 5px}
+small {font-size:.77em; font-weight:500; color:var(--cp-text-muted)}
+h2 small,.heading small {font-size:14px; margin-left:5px}
+.hint,.note,.keyrow {color:var(--cp-text-muted); font-size:12px}
+.note {margin-top:14px}
+#palette {display:grid; gap:7px; margin:12px 0}
+.family-row {display:grid; gap:1px; padding:1px 0 1px 5px; border-left:3px solid var(--line)}
+.route-entry {display:flex; align-items:center; gap:8px; width:100%; padding:2px 4px; border:0; border-radius:6px; background:none; text-align:start}
+.route-entry:hover,.route-entry[aria-pressed=true] {background:var(--cp-accent-soft)}
+.route-entry[aria-pressed=true] .bullet {outline:2px solid var(--cp-text); outline-offset:1px}
+.route-entry .bullet {flex:none; min-width:26px; height:26px; line-height:24px; font-size:11.5px}
+.route-entry .ends {display:grid; min-width:0; line-height:1.2; font-size:12.5px; font-weight:600}
+.route-entry .ends > * {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.route-entry .ends small {font-size:10.5px}
+.bullet {border-radius:50%; min-width:28px; height:28px; padding:0 3px; line-height:26px; border:1px solid var(--cp-border); font-size:12px; font-weight:750; color:var(--ink); background:var(--line); display:inline-grid; place-items:center; direction:ltr}
+.bullet[aria-pressed=true],.bullet:hover {outline:2px solid var(--cp-text); outline-offset:1px}
+.bullet.limited {background:var(--cp-surface); color:var(--cp-text); border:2px dashed var(--line)}
+#rules-box {margin:8px 0 4px}
+#rules-box summary {font-size:13px}
+#rules {margin:6px 0 0; padding-inline-start:16px; font-size:12px; line-height:1.3}
+#rules li {margin:5px 0}
+#rules small {display:block; margin-top:1px}
+.rule {height:1px; background:var(--cp-border); margin:16px 0}
+input,select {width:100%; border:1px solid var(--cp-border-strong); border-radius:8px; background:var(--cp-surface); padding:7px 8px}
+#matches button,#cities button,.stop-link {display:block; width:100%; text-align:start; margin-top:4px; padding:6px 8px}
+#matches small,#info small,#cities small {display:block}
+#info {padding:10px; margin-top:12px; border-left:3px solid var(--cp-accent); background:var(--cp-surface)}
+#info h3 {margin:0 0 5px; font-size:17px}
+#info p {font-size:13px; margin:6px 0}
+#info .clear {float:right; margin-left:4px}
+#info .route-card + .route-card {margin-top:10px; padding-top:8px; border-top:1px solid var(--cp-border)}
+#info .route-card h3 {display:flex; align-items:center; gap:6px}
+#info .route-card .remove {margin-inline-start:auto; padding:0 6px; font-size:13px}
+#info .hide-others {display:flex; align-items:center; gap:6px; font-size:12px; margin:4px 0 8px}
+#info .hide-others input {width:auto; accent-color:var(--cp-accent)}
+.chips {display:flex; gap:4px; flex-wrap:wrap; align-items:center; margin:6px 0}
+details {margin-top:16px}
+summary {font-weight:650}
+#layout label,#bend-value {display:block; font-size:12px; margin:8px 0 4px}
+#layout input {accent-color:var(--cp-accent)}
+#layout input[type=range] {padding:0}
+#bend-value {color:var(--cp-text-muted)}
+#nyc {padding:3px 7px; font-size:12px}
+.keyrow {display:flex; align-items:center; gap:7px; margin:5px 0}
+.sample {display:inline-block; width:24px; border-top:2px dashed var(--cp-text-muted)}
+.sample.exit {width:24px; border-top:3px solid color-mix(in srgb,var(--cp-family-0) 45%,var(--cp-bg)); position:relative}
+.sample.exit::after {content:""; position:absolute; right:-3px; top:-6.5px; border:5px solid transparent; border-left:8px solid var(--cp-family-0); border-right:0}
+.sample.terminus {height:12px; border:0; border-radius:3px; background:color-mix(in srgb,var(--cp-text) 35%,transparent)}
+#landmark-key {flex-wrap:wrap; gap:4px 10px}
+#landmark-key span {display:inline-flex; align-items:center; gap:4px}
+#landmark-key svg {width:15px; height:15px; flex:none}
+.landmark-box {fill:var(--cp-surface); stroke:var(--cp-text-soft); stroke-width:.9}
+.landmark-icon {fill:var(--cp-text)}
+.landmark-stroke {fill:none; stroke:var(--cp-text); stroke-width:1.2}
+.station-symbol {font:600 17px/1 sans-serif; width:24px; text-align:center}
+#map-panel {min-height:0; position:relative; overflow:hidden; background:var(--cp-bg)}
+#map-panel .missing {margin:90px 24px; font-size:14px; line-height:1.5}
+#atlas {width:100%; height:100%; display:block; touch-action:none; user-select:none; cursor:grab}
+#atlas.dragging {cursor:grabbing}
+#world path:not(.park,.water,.built) {fill:none}
+#streets path {stroke:var(--cp-border-strong); stroke-width:4; opacity:.47}
+#land .park {fill:color-mix(in srgb,var(--cp-success) 18%,var(--cp-bg))}
+#land .water {fill:color-mix(in srgb,var(--cp-link) 27%,var(--cp-bg))}
+#land .built {fill:color-mix(in srgb,var(--cp-border-strong) 13%,var(--cp-bg))}
+#land .stream {stroke:color-mix(in srgb,var(--cp-link) 38%,var(--cp-bg)); stroke-width:6}
+#rail path {stroke:var(--cp-text-muted); stroke-width:7; stroke-dasharray:25 12}
+#rail circle {fill:var(--cp-text)}
+#overview path,#detail path {stroke:var(--line); stroke-linejoin:round; stroke-linecap:round; cursor:pointer}
+#overview path {stroke-width:26}
+#overview path.beyond,#detail path.beyond {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg))}
+#detail path {stroke-width:4.8}
+#overview path.hit,#detail path.hit {stroke:transparent}
+
+#detail,.street-level #overview {display:none}
+.street-level #detail {display:block}
+#overview .muted,#detail .muted {opacity:.08; pointer-events:none}
+#atlas.hide-others .muted,#atlas.hide-others #stops .dim-stop {display:none}
+#stops g {cursor:pointer; fill:var(--cp-surface); stroke:var(--cp-text); stroke-width:2}
+#stops .terminal circle:first-child,.street-level #stops .junction circle:first-child {r:var(--key-r)}
+#stops .target {fill:transparent; stroke:none; r:var(--hit-r)}
+#stops .dim-stop {opacity:.15}
+#stops .picked {fill:var(--cp-accent); stroke:var(--cp-accent); stroke-width:4}
+#annotations {pointer-events:none}
+#annotations [data-route],#annotations [data-destination],#annotations [data-stop] {pointer-events:all; cursor:pointer}
+#annotations text {fill:var(--cp-text); paint-order:stroke; stroke:var(--cp-bg); stroke-width:3; stroke-linejoin:round}
+#annotations .sub {fill:var(--cp-text-muted)}
+#annotations .label-box {fill:var(--cp-surface); stroke:var(--cp-border-strong); stroke-width:.9}
+#annotations .leader {stroke:var(--cp-text-soft); stroke-width:.8}
+#annotations .badge-text {stroke:none; fill:var(--ink); font-weight:750}
+#annotations .limited-bullet .badge-text {fill:var(--cp-text)}
+#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round}
+#annotations .exit-head {fill:var(--line)}
+#annotations .exit-halo {stroke:var(--cp-bg); fill:none; stroke-linejoin:round}
+#annotations .exit-hit {stroke:transparent; fill:none}
+#annotations .exit-leader {stroke:var(--cp-text-soft); stroke-width:1}
+#tip {position:absolute; z-index:5; pointer-events:none; max-width:280px; padding:5px 8px; font-size:12px; line-height:1.25; background:var(--cp-panel-strong); border:1px solid var(--cp-border-strong); border-radius:6px; box-shadow:var(--cp-shadow)}
+#tip strong {display:block; font-size:13px}
+#tip small {display:block}
+#tip .chips {margin:4px 0 0}
+#tip .bullet {min-width:20px; height:20px; line-height:18px; font-size:10px; padding:0 2px}
+#annotations .terminus-name rect {fill:var(--cp-text); fill-opacity:.35}
+#annotations .terminus-name text {fill:var(--cp-surface); stroke:var(--cp-text); stroke-opacity:.85; stroke-width:2.6; paint-order:stroke}
+#annotations .terminus-leader {stroke:var(--cp-text); stroke-width:1.2}
+#annotations [data-kind=landmark] {pointer-events:all}
+#annotations .landmark-name {fill:var(--cp-text-muted)}
+.map-heading,#north,#tools,#scale,#browse {position:absolute}
+.map-heading {top:12px; left:14px; padding:5px 8px; background:var(--cp-panel); border-radius:6px; pointer-events:none}
+#viewlevel {display:block; font-size:11px; color:var(--cp-text-muted)}
+#north {right:16px; top:10px; text-align:center; font-size:21px; font-weight:750; pointer-events:none}
+#north small {display:block; font:700 10px/1 Consolas,monospace}
+#tools {bottom:14px; left:50%; transform:translateX(-50%); display:flex; background:var(--cp-surface); border:1px solid var(--cp-border-strong); border-radius:10px; overflow:hidden}
+#tools button {min-width:36px; padding:5px; border:0; border-radius:0; font-size:18px}
+#tools #fit {font-size:13px; border-inline:1px solid var(--cp-border)}
+#scale {left:14px; bottom:12px; line-height:1.1; background:var(--cp-panel); padding:4px}
+#scale span {display:block; height:4px; border:1px solid var(--cp-text); border-top:0}
+#scale span[hidden] {display:none}
+#scale small {font:10px Consolas,monospace}
+#browse {display:none}
+footer {gap:12px; padding:5px 12px; font-size:11px; border-top:1px solid var(--cp-border); color:var(--cp-text-muted)}
+footer a {color:inherit}
+footer span:first-child {margin-right:auto}
+#theme {font-size:17px; line-height:1; padding:2px 5px}
+@media(max-width:700px) {
+  main {display:block}
+  #map-panel {width:100%;height:100%}
+  aside {display:none; position:absolute; top:42px; bottom:8px; left:8px; width:min(310px,calc(100% - 16px)); z-index:3; border:1px solid var(--cp-border-strong); border-radius:10px}
+  aside.open {display:block}
+  header {padding:8px 12px; gap:8px}
+  .mark {width:34px;height:34px;font-size:25px}
+  .subtitle {font-size:12px}
+  .edition,.city-pick,.style-pick {display:none}
+  #city {margin-left:auto; max-width:30vw}
+  #style {max-width:30vw}
+  #browse {display:block; left:8px; top:8px; padding:5px 10px; z-index:4}
+  #tools {left:auto; right:8px; transform:none}
+  .map-heading {display:none}
+  footer {font-size:9px; gap:4px; padding-inline:5px}
+}
+@media print {
+  body {height:98vh}
+  aside,#tools,#north,#browse,#theme {display:none}
+  main {display:block}
+  #map-panel {height:100%}
+  * {print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<header><div class="mark" id="mark" aria-hidden="true"></div><div><h1 lang="he">מפת האוטובוסים של <span id="city-he"></span></h1><div class="subtitle"><span id="city-en"></span> bus atlas</div></div><label class="city-pick" for="city">עיר · City</label><select id="city"></select><label class="style-pick" for="style">סגנון · Style</label><select id="style"></select><span class="edition">NETWORK ATLAS<br><time id="date"></time></span></header>
+<main>
+<aside id="guide" aria-label="Map guide">
+  <div class="guide-content">
+    <div class="eyebrow">מפתח המפה　/　MAP GUIDE</div>
+    <label class="heading" for="lookup">תחנות <small>Find a stop</small></label>
+    <input id="lookup" type="search" placeholder="שם, Name or stop code" autocomplete="off">
+    <div id="matches"></div>
+    <section id="info" aria-live="polite" hidden></section>
+    <div class="rule"></div>
+    <h2>קווים <small>Local routes</small></h2>
+    <p class="hint" id="intro"></p>
+    <details id="rules-box" open><summary>מה מוצג במפה <small>What's included</small></summary><ul id="rules"></ul></details>
+    <div id="palette" aria-label="Choose a route"></div>
+    <details id="layout"><summary>עיצוב המפה <small>Map layout</small></summary>
+      <label for="bend">יישור קווים · Corridor straightening</label>
+      <input id="bend" type="range" min="0" max="1000" step="1">
+      <output id="bend-value" for="bend"></output>
+      <button type="button" id="nyc">ברירת מחדל · NYC reference</button>
+    </details>
+    <details id="connections" hidden><summary>יעדים מחוץ לעיר <small>Beyond the city</small></summary><div id="cities"></div></details>
+    <div class="rule"></div>
+    <div class="keyrow"><i class="sample limited"></i><span>שירות מוגבל · Limited service<br><span id="limited-key"></span></span></div>
+    <div class="keyrow" id="exit-key" hidden><i class="sample exit"></i><span>הקו ממשיך אל · Pale line and arrow: the route goes on, without stops, to the place named, with the routes going there</span></div>
+    <div class="keyrow"><i class="sample terminus"></i><span>מסוף · Terminus as the buses' signs name it, with the routes ending there</span></div>
+    <div class="keyrow" id="landmark-key" hidden></div>
+    <div class="keyrow"><i class="station-symbol">○</i><span>מסוף או צומת קווים · Terminus or junction</span></div>
+    <div class="keyrow"><i class="station-symbol">╱</i><span>תחנה · Select a stop for routes</span></div>
+    <p class="note">Unofficial weekday snapshot. Paths follow representative MoT trips; street names come from OSM. Not live travel information.</p>
+  </div>
+</aside>
+<section id="map-panel" aria-label="Interactive network map">
+  <div class="map-heading"><span class="eyebrow">מפת הרשת　/　NETWORK</span><span id="viewlevel"></span></div>
+  <button id="browse" aria-controls="guide" aria-expanded="false">קווים · Browse</button>
+  <div id="north" aria-label="Approximate north">↑<small>≈ N</small></div>
+  <div id="tools" aria-label="Map controls"><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
+  <div id="scale"><span></span><small></small></div>
+</section>
+</main>
+<footer><span>מפה לא רשמית · Unofficial</span><span>MoT GTFS &nbsp;·&nbsp; © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)</span><button id="theme" aria-label="Switch light or dark theme">◐</button></footer>
+<script type="application/json" id="atlas-config">{"city":"beit-shemesh","style":"nyc","cities":[{"slug":"beit-shemesh","he":"בית שמש","en":"Beit Shemesh"},{"slug":"harish","he":"חריש","en":"Harish"},{"slug":"karmiel","he":"כרמיאל","en":"Karmiel"}],"styles":[{"slug":"geography","he":"גאוגרפיה מקורית","en":"Actual geography"},{"slug":"nyc","he":"מפה בסגנון ניו יורק","en":"NYC-style map"},{"slug":"chicago","he":"תרשים בסגנון שיקגו","en":"Chicago-style diagram"}],"maps":{"beit-shemesh":{"geography":"maps/beit-shemesh-geography.js","nyc":"maps/beit-shemesh-nyc.js","chicago":"maps/beit-shemesh-chicago.js"},"harish":{"geography":"maps/harish-geography.js","nyc":"maps/harish-nyc.js","chicago":"maps/harish-chicago.js"},"karmiel":{"geography":"maps/karmiel-geography.js","nyc":"maps/karmiel-nyc.js","chicago":"maps/karmiel-chicago.js"}}}</script>
+<script>"use strict";
+
+// Shared-edge geometry for bundled bus lines. Each edge of the line graph is rounded once
+// into straight runs and circular arcs; every lane is an exact concentric offset of it, so
+// routes sharing a street cannot weave. Trips are joined at junctions by tangent curves.
+
+function simplifyLine(points, tolerance) {
+  const n=points.length;
+  if(n<3) return points.slice();
+  const keep=new Uint8Array(n), stack=[[0,n-1]];
+  keep[0]=keep[n-1]=1;
+  while(stack.length) {
+    const [a,b]=stack.pop(), [ax,ay]=points[a], [bx,by]=points[b];
+    const dx=bx-ax, dy=by-ay, len2=dx*dx+dy*dy;
+    let worst=-1, index=-1;
+    for(let i=a+1;i<b;i++) {
+      const [x,y]=points[i], t=len2?Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/len2)):0;
+      const d=Math.hypot(x-ax-t*dx,y-ay-t*dy);
+      if(d>worst) {worst=d;index=i;}
+    }
+    if(worst>tolerance) {keep[index]=1;stack.push([a,index],[index,b]);}
+  }
+  return points.filter((p,i)=>keep[i] && (i===0 || p[0]!==points[i-1][0] || p[1]!==points[i-1][1]));
+}
+
+const line=(x0,y0,x1,y1)=>({x0,y0,x1,y1,length:Math.hypot(x1-x0,y1-y0)});
+
+// Fillet every corner of the simplified centerline with the largest radius up to `radius`
+// that its two neighbouring straight runs can hold.
+function roundTrack(points, tolerance, radius) {
+  const P=simplifyLine(points,tolerance), n=P.length-1;
+  if(n<1) return [line(...P[0],...P[0])];
+  const runs=[];
+  for(let i=0;i<n;i++) {
+    const dx=P[i+1][0]-P[i][0], dy=P[i+1][1]-P[i][1], L=Math.hypot(dx,dy);
+    runs.push({L,ux:dx/L,uy:dy/L});
+  }
+  const corners=[null];
+  for(let i=1;i<n;i++) {
+    const u=runs[i-1], w=runs[i];
+    const theta=Math.acos(Math.max(-1,Math.min(1,u.ux*w.ux+u.uy*w.uy)));
+    corners.push({theta,s:Math.sign(u.ux*w.uy-u.uy*w.ux)||1,want:theta<1e-3?0:radius*Math.tan(Math.min(theta,3.1)/2)});
+  }
+  // Neighbouring corners share a run in proportion to the setback each wants.
+  const share=(run,mine,other)=>other===undefined ? .9*run.L : mine ? run.L*mine/(mine+other) : 0;
+  for(let i=1;i<n;i++) {
+    const c=corners[i];
+    c.t=Math.min(c.want,share(runs[i-1],c.want,corners[i-1]?.want),share(runs[i],c.want,corners[i+1]?.want));
+  }
+  const track=[];
+  let [x,y]=P[0];
+  for(let i=1;i<n;i++) {
+    const c=corners[i], u=runs[i-1], w=runs[i], [px,py]=P[i];
+    if(!(c.t>1e-6)) continue;
+    const r=c.t/Math.tan(c.theta/2), ax=px-u.ux*c.t, ay=py-u.uy*c.t;
+    if(Math.hypot(ax-x,ay-y)>1e-6) track.push(line(x,y,ax,ay));
+    const cx=ax-c.s*r*u.uy, cy=ay+c.s*r*u.ux;
+    track.push({cx,cy,r,a0:Math.atan2(ay-cy,ax-cx),da:c.s*c.theta,length:r*c.theta,px,py,u,w});
+    x=px+w.ux*c.t; y=py+w.uy*c.t;
+  }
+  const [ex,ey]=P[n];
+  if(Math.hypot(ex-x,ey-y)>1e-6 || !track.length) track.push(line(x,y,ex,ey));
+  return track;
+}
+
+const trackLength=track=>track.reduce((sum,p)=>sum+p.length,0);
+const arcPoint=(p,a,r=p.r)=>[p.cx+r*Math.cos(a),p.cy+r*Math.sin(a)];
+
+function trimTrack(track, d0, d1) {
+  const end=trackLength(track)-d1, out=[];
+  let pos=0;
+  for(const p of track) {
+    const lo=Math.max(d0,pos)-pos, hi=Math.min(end,pos+p.length)-pos;
+    if(hi>lo+1e-9) {
+      if(p.cx===undefined) {
+        const f=t=>p.length?t/p.length:0;
+        out.push(line(p.x0+f(lo)*(p.x1-p.x0),p.y0+f(lo)*(p.y1-p.y0),p.x0+f(hi)*(p.x1-p.x0),p.y0+f(hi)*(p.y1-p.y0)));
+      } else {
+        const s=Math.sign(p.da);
+        out.push({...p,a0:p.a0+s*lo/p.r,da:s*(hi-lo)/p.r,length:hi-lo});
+      }
+    }
+    pos+=p.length;
+  }
+  return out.length ? out : track.slice(0,1);
+}
+
+// Offset along the left normal. Arcs stay concentric; where an inner lane would pass the
+// centre of a tight corner, the neighbouring straight lanes meet at their miter instead.
+function offsetTrack(track, o) {
+  const out=track.map(p=>{
+    if(p.cx===undefined) {
+      if(!p.length) return {...p};
+      const nx=-(p.y1-p.y0)/p.length, ny=(p.x1-p.x0)/p.length;
+      return line(p.x0+o*nx,p.y0+o*ny,p.x1+o*nx,p.y1+o*ny);
+    }
+    const r=p.r-Math.sign(p.da)*o;
+    return {...p,r,length:Math.abs(p.da*r)};
+  });
+  for(let i=0;i<out.length;i++) {
+    const p=out[i];
+    if(p.cx===undefined || p.r>.5) continue;
+    const before=out[i-1], after=out[i+1], s=Math.sign(p.da);
+    const k=p.u ? 1+p.u.ux*p.w.ux+p.u.uy*p.w.uy : 0;
+    const m=k<.2 ? arcPoint(p,p.a0+p.da/2,0) : [p.px+o*(-p.u.uy-p.w.uy)/k,p.py+o*(p.u.ux+p.w.ux)/k];
+    if(before && before.cx===undefined) Object.assign(before,line(before.x0,before.y0,...m));
+    if(after && after.cx===undefined) Object.assign(after,line(...m,after.x1,after.y1));
+    const tangent=a=>[-s*Math.sin(a),s*Math.cos(a)];
+    out[i]={...line(...m,...m),t0:tangent(p.a0),t1:tangent(p.a0+p.da)};
+  }
+  return out;
+}
+
+function reverseTrack(track) {
+  const flip=t=>t && [-t[0],-t[1]];
+  return track.slice().reverse().map(p=>p.cx===undefined ?
+    Object.assign(line(p.x1,p.y1,p.x0,p.y0),p.t0?{t0:flip(p.t1),t1:flip(p.t0)}:{}) :
+    {...p,a0:p.a0+p.da,da:-p.da});
+}
+
+function trackEnds(track) {
+  const unit=p=>[(p.x1-p.x0)/(p.length||1),(p.y1-p.y0)/(p.length||1)];
+  const start=p=>p.cx===undefined ? [[p.x0,p.y0],p.t0||unit(p)] :
+    [arcPoint(p,p.a0),[-Math.sign(p.da)*Math.sin(p.a0),Math.sign(p.da)*Math.cos(p.a0)]];
+  const finish=p=>p.cx===undefined ? [[p.x1,p.y1],p.t1||unit(p)] :
+    [arcPoint(p,p.a0+p.da),[-Math.sign(p.da)*Math.sin(p.a0+p.da),Math.sign(p.da)*Math.cos(p.a0+p.da)]];
+  const [p0,t0]=start(track[0]), [p1,t1]=finish(track.at(-1));
+  return {p0,t0,p1,t1};
+}
+
+const xy=p=>`${p[0].toFixed(2)},${p[1].toFixed(2)}`;
+
+function trackPath(track) {
+  return track.map(p=>p.cx===undefined ? "L"+xy([p.x1,p.y1]) :
+    `A${Math.abs(p.r).toFixed(2)},${Math.abs(p.r).toFixed(2)} 0 0,${(p.da>0)!==(p.r<0)?1:0} ${xy(arcPoint(p,p.a0+p.da))}`).join("");
+}
+
+function sampleTrack(track, step) {
+  const points=[];
+  for(const p of track) {
+    if(p.cx===undefined) {points.push([p.x1,p.y1]);continue;}
+    const n=Math.max(1,Math.ceil(p.length/step));
+    for(let i=1;i<=n;i++) points.push(arcPoint(p,p.a0+p.da*i/n));
+  }
+  return points;
+}
+
+// Dashes for limited service are fixed to the line, not to the trip drawing it: they are centred
+// on the middle of each piece of line, so trips sharing a lane dash in step whichever way they
+// run, instead of filling each other's gaps. `dash` is [dash, gap]; a dash covers [a, b] of a
+// piece `total` long where it falls in the part [lo, hi] a trip draws. Where the trip begins
+// (`capLo`) or ends (`capHi`), the nearest dash runs on to it, so the line reaches its end.
+function dashSpans(total, [on, off], lo=0, hi=total, capLo=false, capHi=false) {
+  const period=on+off, spans=[];
+  for(let k=Math.floor((lo-total/2-on/2)/period);;k++) {
+    const a=total/2+k*period-on/2, b=a+on;
+    if(a>=hi) break;
+    if(Math.min(b,hi)>Math.max(a,lo)+1e-6) spans.push([Math.max(a,lo),Math.min(b,hi)]);
+  }
+  if(!spans.length && (capLo || capHi) && hi>lo) spans.push(capLo?[lo,Math.min(hi,lo+on)]:[Math.max(lo,hi-on),hi]);
+  if(capLo && spans.length) spans[0][0]=lo;
+  if(capHi && spans.length) spans.at(-1)[1]=hi;
+  return spans;
+}
+
+// Where along an offset lane a point `u` along its centre track lies: the lane has the centre's
+// pieces, each concentric with its own.
+function laneDistance(centre, lane, u) {
+  let pos=0, s=0;
+  for(let i=0;i<centre.length;i++) {
+    const c=centre[i], l=lane[i];
+    if(u<=pos+c.length) return s+(c.length?(u-pos)/c.length:0)*l.length;
+    pos+=c.length; s+=l.length;
+  }
+  return s;
+}
+
+function dashTrack(track, dash, lo, hi, capLo, capHi, backwards=false) {
+  const total=trackLength(track), spans=dashSpans(total,dash,lo,hi,capLo,capHi);
+  return (backwards?spans.reverse():spans).map(([a,b])=>{
+    const piece=backwards?reverseTrack(trimTrack(track,a,total-b)):trimTrack(track,a,total-b);
+    return "M"+xy(trackEnds(piece).p0)+trackPath(piece);
+  }).join("");
+}
+
+// The parts [a, b] of a polyline, by distance along it, as path data.
+function polylineSpans(points, spans) {
+  const at=[0];
+  for(let i=1;i<points.length;i++) at.push(at[i-1]+Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]));
+  const point=s=>{
+    const i=Math.max(1,at.findIndex(v=>v>=s)), f=(s-at[i-1])/((at[i]-at[i-1])||1);
+    return [points[i-1][0]+f*(points[i][0]-points[i-1][0]),points[i-1][1]+f*(points[i][1]-points[i-1][1])];
+  };
+  return spans.map(([a,b])=>"M"+[point(a),...points.filter((_,i)=>at[i]>a&&at[i]<b),point(b)].map(xy).join("L")).join("");
+}
+
+function dashPolyline(points, dash, capLo, capHi) {
+  let total=0;
+  for(let i=1;i<points.length;i++) total+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);
+  return polylineSpans(points,dashSpans(total,dash,0,total,capLo,capHi));
+}
+
+// A cubic between two lane ends with the handle length of a circular arc through the same
+// turn: d/3 for a straight lane shift, about 0.39d at a right angle and 2d/3 for a U-turn.
+function connector(p0, t0, p3, t3) {
+  const dx=p3[0]-p0[0], dy=p3[1]-p0[1], d=Math.hypot(dx,dy);
+  if(d<.01) return {d:"",points:[]};
+  const phi=Math.acos(Math.max(-1,Math.min(1,t0[0]*t3[0]+t0[1]*t3[1])));
+  const h=d/(3*Math.cos(phi/4)**2);
+  const p1=[p0[0]+t0[0]*h,p0[1]+t0[1]*h], p2=[p3[0]-t3[0]*h,p3[1]-t3[1]*h], points=[];
+  for(let i=1;i<=8;i++) {
+    const t=i/8, a=(1-t)**3, b=3*(1-t)**2*t, c=3*(1-t)*t*t, e=t**3;
+    points.push([a*p0[0]+b*p1[0]+c*p2[0]+e*p3[0],a*p0[1]+b*p1[1]+c*p2[1]+e*p3[1]]);
+  }
+  return {d:`C${xy(p1)} ${xy(p2)} ${xy(p3)}`,points};
+}
+
+function arrowsAlong(points) {
+  const arrows=[];
+  let walked=0, total=0;
+  for(let i=1;i<points.length;i++) total+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);
+  let next=Math.min(100,total/2);
+  for(let i=1;i<points.length;i++) {
+    const [a,b]=points[i-1], [c,d]=points[i], step=Math.hypot(c-a,d-b);
+    while(step>0 && next<=walked+step) {
+      const t=(next-walked)/step;
+      arrows.push([a+t*(c-a),b+t*(d-b),Math.atan2(d-b,c-a)*180/Math.PI]);
+      next+=420;
+    }
+    walked+=step;
+  }
+  return arrows;
+}
+
+// Lanes moving together through a junction follow one shared guide: the centreline curve
+// between the two edges, offset by each lane (blending if the lane moves across the bundle).
+// Every route between the same two edges thus nests in the same curve. With no room for a
+// guide (a turn-back at the junction itself), the lane ends are joined directly.
+function bend(from, to, start, end) {
+  const dx=to.p[0]-from.p[0], dy=to.p[1]-from.p[1], d=Math.hypot(dx,dy);
+  if(d<1) return connector(start,from.t,end,to.t);
+  const phi=Math.acos(Math.max(-1,Math.min(1,from.t[0]*to.t[0]+from.t[1]*to.t[1])));
+  const h=d/(3*Math.cos(phi/4)**2);
+  const p0=from.p, p1=[p0[0]+from.t[0]*h,p0[1]+from.t[1]*h], p3=to.p, p2=[p3[0]-to.t[0]*h,p3[1]-to.t[1]*h];
+  const n=Math.max(8,Math.ceil((d+h)/6)), points=[];
+  for(let i=1;i<n;i++) {
+    const t=i/n, s=1-t, w=t*t*(3-2*t), o=from.o+(to.o-from.o)*w;
+    const x=s*s*s*p0[0]+3*s*s*t*p1[0]+3*s*t*t*p2[0]+t*t*t*p3[0];
+    const y=s*s*s*p0[1]+3*s*s*t*p1[1]+3*s*t*t*p2[1]+t*t*t*p3[1];
+    const vx=3*(s*s*(p1[0]-p0[0])+2*s*t*(p2[0]-p1[0])+t*t*(p3[0]-p2[0]));
+    const vy=3*(s*s*(p1[1]-p0[1])+2*s*t*(p2[1]-p1[1])+t*t*(p3[1]-p2[1]));
+    const v=Math.hypot(vx,vy)||1;
+    points.push([x-o*vy/v,y+o*vx/v]);
+  }
+  points.push(end);
+  return {d:points.map(p=>"L"+xy(p)).join(""),points};
+}
+
+// Join a trip's edges. `graph.edges[e]` carries its rounded `track`, `length`, lane order
+// and end-node keys; `graph.nodes` maps each node to the widest incident bundle. Edges are
+// trimmed back from a junction to leave room for the connecting curve, except where the bus
+// turns back (more than 120°): that loop is drawn out at the junction itself rather than
+// across the lanes of the lines that continue through it. With `dash`, `dashed` is the trip's
+// line in dashes fixed to each edge's lane and each connecting curve (see `dashSpans`).
+// Steps before `city[0]` and from `city[1]` are the roads it comes in and leaves by, beyond the
+// city: drawn on their own, as `before` and `after`, never dashed. Each meets the city's line
+// halfway round the curve between them.
+function drawTrip(graph, steps, group, dash, city=[0,steps.length]) {
+  const {spec,edges,nodes}=graph;
+  const heading=([e,dir],end)=>{
+    const {t0,t1}=trackEnds(edges[e].track), t=(end===1)===(dir>0)?t1:t0;
+    return dir>0 ? t : [-t[0],-t[1]];
+  };
+  const reverses=i=>{
+    if(i<0 || i>=steps.length-1) return true;
+    const a=heading(steps[i],1), b=heading(steps[i+1],0);
+    return a[0]*b[0]+a[1]*b[1]<-.5;
+  };
+  const [i0,i1]=city, part=[0,1,2].map(()=>({d:"",points:[]})), of=i=>i<i0?0:i<i1?1:2;
+  const line=pts=>pts.map(p=>"L"+xy(p)).join("");
+  let dashed="", prev=null;
+  steps.forEach(([e,dir],i)=>{
+    const edge=edges[e], ends=dir>0?edge.ends:[edge.ends[1],edge.ends[0]];
+    const trim=key=>Math.min(1.25*nodes.get(key)+2*spec.pitch,.4*edge.length);
+    const first=reverses(i-1) ? 0 : trim(ends[0]);
+    const last=reverses(i) ? 0 : trim(ends[1]);
+    const offset=spec.pitch*(edge.index.get(group)-(edge.groups.length-1)/2);
+    let centre=dir>0?trimTrack(edge.track,first,last):trimTrack(edge.track,last,first);
+    let piece=offsetTrack(centre,offset), along="";
+    const p=part[of(i)];
+    if(dash && of(i)===1) {
+      const lane=offsetTrack(edge.track,offset), [lo,hi]=dir>0?[first,edge.length-last]:[last,edge.length-first];
+      const starts=i===0, ends=i===steps.length-1;
+      along=dashTrack(lane,dash,laneDistance(edge.track,lane,lo),laneDistance(edge.track,lane,hi),
+        dir>0?starts:ends,dir>0?ends:starts,dir<0);
+    }
+    if(dir<0) {centre=reverseTrack(centre);piece=reverseTrack(piece);}
+    const c=trackEnds(centre), lane=trackEnds(piece);
+    if(!prev) {p.d="M"+xy(lane.p0);p.points.push(lane.p0);}
+    else {
+      const k=bend(prev,{p:c.p0,t:c.t0,o:dir*offset},prev.end,lane.p0);
+      if(of(i)===of(i-1)) {
+        p.d+=k.d;p.points.push(...k.points);
+        if(dash && of(i)===1) dashed+=dashPolyline([prev.end,...k.points],dash);
+      } else {
+        const pts=[prev.end,...k.points], m=Math.floor(pts.length/2), q=part[of(i-1)];
+        q.d+=line(pts.slice(1,m+1));q.points.push(...pts.slice(1,m+1));
+        p.d="M"+xy(pts[m])+line(pts.slice(m+1));p.points.push(...pts.slice(m));
+        if(dash && of(i-1)===1) dashed+=dashPolyline(pts.slice(0,m+1),dash,false,true);
+        if(dash && of(i)===1) dashed+=dashPolyline(pts.slice(m),dash,true,false);
+      }
+    }
+    dashed+=along;
+    p.d+=trackPath(piece);p.points.push(...sampleTrack(piece,10));
+    prev={p:c.p1,t:c.t1,o:dir*offset,end:lane.p1};
+  });
+  const [before,{d,points},after]=part;
+  return {d,points,arrows:arrowsAlong(points),dashed,before,after};
+}
+if(typeof module!=="undefined" && module.exports)
+  module.exports={simplifyLine,roundTrack,trimTrack,offsetTrack,reverseTrack,trackEnds,trackLength,sampleTrack,
+    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip};
+
+"use strict";
+// Draws one map from its data, ``D``: called by loader.js once the map's data file has loaded.
+function startAtlas(D) {
+  const $ = id => document.getElementById(id);
+  const svg = $("atlas"), guide = $("guide");
+  const ns = "http://www.w3.org/2000/svg";
+  const create = (tag, text, cls) => {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  };
+  const makeSvg = (tag, attrs, text) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+  const setDrawer = open => {
+    guide.classList.toggle("open", open);
+    $("browse").setAttribute("aria-expanded", String(open));
+    $("browse").textContent=open?"מפה · Show map":"קווים · Browse";
+  };
+  $("browse").onclick = () => setDrawer(!guide.classList.contains("open"));
+  const inks = D.colors.map(color => {
+    const [r,g,b] = color.slice(1).match(/../g).map(v => parseInt(v,16)/255)
+      .map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4);
+    return .2126*r+.7152*g+.0722*b > .179 ? "var(--cp-ink-dark)" : "var(--cp-ink-light)";
+  });
+  let selection = null, hover = null, frame = 0, stopLink = null, hideOthers = false;
+  // Landmark symbols, as on the official city maps, in a 14-unit square.
+  const ICONS={
+    school:{name:"בית ספר · School",d:["M-4.8,-3.1C-3,-4.1-1.2,-3.9-.3,-3V4C-1.2,3.1-3,2.9-4.8,3.7ZM.3,-3C1.2,-3.9 3,-4.1 4.8,-3.1V3.7C3,2.9 1.2,3.1 .3,4Z",""]},
+    college:{name:"מכללה · College",d:["M0,-4.4 5.6,-1.9 0,.6-5.6,-1.9ZM-3.3,-.4V2.1C-1.5,3.6 1.5,3.6 3.3,2.1V-.4L0,1.1ZM4.2,-1.6H5V2.2H4.2Z",""]},
+    health:{name:"מרפאה · Clinic",d:["M-1.6,-4.6H1.6V-1.6H4.6V1.6H1.6V4.6H-1.6V1.6H-4.6V-1.6H-1.6Z",""]},
+    shopping:{name:"מרכז קניות · Shopping",d:["M-2.2,3.6A1.1,1.1 0 1 0-2.19,3.6ZM3,3.6A1.1,1.1 0 1 0 3.01,3.6Z","M-5.4,-3.9H-3.7L-2.4,1.7H3.5L4.8,-2.3H-3.1"]}};
+  // The drawn network's extent at the current layout: enlarged districts may push past the frame.
+  const extent = {x0:0, y0:0, x1:D.w, y1:D.h};
+  const camera = {x:D.w/2, y:D.h/2, s:0, fit:0, w:0, h:0};
+  const pagePoint = (x,y) => [(x-camera.x)*camera.s+camera.w/2, (y-camera.y)*camera.s+camera.h/2];
+  const mapPoint = (x,y) => [(x-camera.w/2)/camera.s+camera.x, (y-camera.h/2)/camera.s+camera.y];
+  const panLimit = () => {
+    camera.x = Math.max(extent.x0, Math.min(extent.x1, camera.x));
+    camera.y = Math.max(extent.y0, Math.min(extent.y1, camera.y));
+  };
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
+  const fitScale = () => Math.min(camera.w/(extent.x1-extent.x0), camera.h/(extent.y1-extent.y0))*.95;
+  const fit = () => {
+    camera.x = (extent.x0+extent.x1)/2; camera.y = (extent.y0+extent.y1)/2; camera.s = camera.fit; schedule();
+  };
+  function zoom(factor, px=camera.w/2, py=camera.h/2) {
+    const [x,y] = mapPoint(px,py);
+    camera.s = Math.max(camera.fit, Math.min(Math.max(2.5,camera.fit*20), camera.s*factor));
+    camera.x = x-(px-camera.w/2)/camera.s; camera.y = y-(py-camera.h/2)/camera.s;
+    if (camera.s === camera.fit) fit(); else {panLimit(); schedule();}
+  }
+  function stopAt(id, navigate, sharedMarker=false) {
+    const s = D.stops[id];
+    if (navigate) {camera.x=s.x; camera.y=s.y; camera.s=Math.max(.55,camera.fit*3);}
+    // Some station platforms share both their public code and exact coordinates.
+    const ids=sharedMarker ? Object.keys(D.stops).filter(i=>{
+      const other=D.stops[i]; return other.code===s.code && other.x===s.x && other.y===s.y;
+    }).sort((a,b)=>D.stops[a].platform.localeCompare(D.stops[b].platform,"en",{numeric:true})) : [id];
+    choose({stop:id,ids,local:[...new Set(ids.flatMap(i=>D.stops[i].routes))]});
+  }
+  const allPaths = [...svg.querySelectorAll("path[data-route]")];
+  const allStops = [...$("stops").children];
+  const layout=D.layout;
+  const decode=(text,Type)=>new Type(Uint8Array.from(atob(text),c=>c.charCodeAt(0)).buffer);
+  function unpack({nx,ny,step,offsets}) {
+    const values=decode(offsets,Int16Array);
+    return (x,y)=>{
+      const gx=Math.max(0,Math.min(nx-1,x/step[0])),gy=Math.max(0,Math.min(ny-1,y/step[1]));
+      const i=Math.min(nx-2,Math.floor(gx)),j=Math.min(ny-2,Math.floor(gy));
+      const u=gx-i,v=gy-j,k=2*(j*nx+i);
+      const delta=a=>(1-v)*((1-u)*values[k+a]+u*values[k+a+2]) +
+        v*((1-u)*values[k+a+2*nx]+u*values[k+a+2*nx+2]);
+      return [x+delta(0)/4,y+delta(1)/4];
+    };
+  }
+  // The network is laid out at evenly spaced straightening strengths; the slider blends the
+  // two nearest. A located point is its raw position followed by its position at each level:
+  // bus lines and stops use their solved positions, every other layer a field fitted to them.
+  const levels=layout.levels.map(l=>({vertices:decode(l.vertices,Int16Array),stops:decode(l.stops,Int16Array),
+    field:unpack(l.field),pegs:l.pegs&&decode(l.pegs,Int16Array)}));
+  const vertex=(x,y)=>[x,y,...levels.flatMap(l=>l.field(x,y))];
+  // Streets, rail and their labels follow the lines through pegged points solved for each level.
+  const rawPegs=layout.pegs?decode(layout.pegs,Int32Array):null;
+  const pegVertex=i=>{
+    const x=rawPegs[2*i]/4,y=rawPegs[2*i+1]/4;
+    return [x,y,...levels.flatMap(l=>[x+l.pegs[2*i]/4,y+l.pegs[2*i+1]/4])];
+  };
+  const rawVertices=decode(layout.vertices,Uint16Array);
+  const graphVertex=i=>{
+    const x=rawVertices[2*i]/4,y=rawVertices[2*i+1]/4;
+    return [x,y,...levels.flatMap(l=>[x+l.vertices[2*i]/4,y+l.vertices[2*i+1]/4])];
+  };
+  const stopIndex=new Map(layout.stopIds.map((id,i)=>[id,i]));
+  const stopVertex=id=>{
+    const {x,y}=D.stops[id],i=stopIndex.get(id);
+    return [x,y,...levels.flatMap(l=>[x+l.stops[2*i]/4,y+l.stops[2*i+1]/4])];
+  };
+  // Every style draws the same way from its own solved levels; actual geography has one level,
+  // drawn at true scale.
+  const trueScale=layout.style==="geography";
+  let strength=layout.straight;
+  function locate(p) {
+    const n=levels.length-1, s=strength*n, k=Math.max(0,Math.min(n-1,Math.floor(s))), f=n?s-k:0, i=2+2*k;
+    return f ? [p[i]+f*(p[i+2]-p[i]),p[i+1]+f*(p[i+3]-p[i+1])] : [p[i],p[i+1]];
+  }
+  // Subdivide long source segments before projecting; warping just their end points can
+  // put a curved street on the wrong side of a bus line.
+  const outlines=[...svg.querySelectorAll("#land path,#streets path,#rail path")].map(el=>{
+    const raw=el.getAttribute("d");
+    if(el.dataset.peg!==undefined)
+      return {el,parts:D.pegPaths[el.dataset.peg].map(ids=>({points:ids.map(pegVertex),closed:false}))};
+    const parts=(raw.match(/M[^M]+/g)||[]).map(part=>{
+      const closed=part.endsWith("Z"), coords=part.slice(1,closed?-1:undefined).split(" ").map(pair=>pair.split(",").map(Number));
+      const points=[vertex(...coords[0])];
+      for(let k=1;k<coords.length;k++){
+        const [a,b]=coords[k-1],[x,y]=coords[k],steps=Math.max(1,Math.ceil(Math.hypot(x-a,y-b)/layout.segmentLength));
+        for(let i=1;i<=steps;i++) points.push(vertex(a+(x-a)*i/steps,b+(y-b)*i/steps));
+      }
+      return {points,closed};
+    });
+    return {el,parts};
+  });
+  const byTrip=Object.fromEntries(Object.values(D.lines).flat().map(line=>[line.id,line]));
+  const overviews=new Map([...$("overview").children].map(el=>[el.dataset.trip,el]));
+  // One shared line graph, rounded separately for each zoom level: lane pitch and stroke
+  // match the CSS line widths, and corners get at least the bundle's half-width plus a lane.
+  const LEVELS={detail:{pitch:6.5,stroke:4.8,tolerance:5,radius:70,dash:[22,14]},
+    overview:{pitch:32,stroke:26,tolerance:14,radius:160,dash:[36,50]}};
+  const network=layout.edges.map(([ids,groups],e)=>({points:ids.map(graphVertex),groups,ends:[ids[0],ids.at(-1)],
+    index:new Map(groups.map((g,i)=>[g,i])),streets:(D.streets?.edges[e]||[]).flatMap(([n,s])=>Array(n).fill(s))}));
+  const graphs=Object.fromEntries(Object.entries(LEVELS).map(([level,spec])=>{
+    const nodes=new Map();
+    const edges=network.map(base=>{
+      const half=Math.max(0,base.groups.length-1)/2*spec.pitch+spec.stroke/2;
+      for(const key of base.ends) nodes.set(key,Math.max(nodes.get(key)||0,half));
+      return {...base,half};
+    });
+    return [level,{spec,edges,nodes}];
+  }));
+  const trips=[...$("detail").children].map(el=>{
+    const line=byTrip[el.dataset.trip], group=D.family[el.dataset.route];
+    const decodeSteps=path=>(path||[]).map(s=>[Math.abs(s)-1,Math.sign(s)]);
+    // Its whole run: in by its road from beyond the city, the city section, out by its road.
+    const into=decodeSteps(line.beyond?.from), city=decodeSteps(line.path), out=decodeSteps(line.beyond?.to);
+    const steps=[...into,...city,...out], cut=[into.length,into.length+city.length];
+    const layers=[{el,level:"detail",arrows:"arrows"},{el:overviews.get(line.id),level:"overview",arrows:"overviewArrows"}];
+    return {line,layers,group,steps,cut,route:el.dataset.route,limited:el.classList.contains("limited")};
+  });
+  // A road in or out is drawn pale, under every line, as part of its route.
+  for(const t of trips) for(const layer of t.layers) {
+    layer.roads={};
+    for(const end of ["from","to"]) if(t.line.beyond?.[end]) {
+      const road=makeSvg("path",{"data-route":t.route,"data-trip":t.line.id,"data-beyond":end,class:`beyond f${t.group}`});
+      layer.el.parentNode.prepend(road); allPaths.push(road); layer.roads[end]=road;
+    }
+  }
+  const tripById=new Map(trips.map(t=>[t.line.id,t]));
+  // A limited trip is drawn in dashes; an invisible solid twin over it takes the pointer, so the
+  // line can be hovered, clicked and read in its gaps too.
+  for(const t of trips) if(t.limited) for(const layer of t.layers) {
+    layer.hit=layer.el.cloneNode(false); layer.hit.classList.add("hit");
+    layer.el.after(layer.hit); allPaths.push(layer.hit);
+  }
+  const locations=[...Object.entries(D.stops).map(([id,obj])=>({obj,p:stopVertex(id),tangent:null})),...D.labels.map(obj=>{
+    const p=obj.peg!==undefined?pegVertex(obj.peg):obj.vertex!==undefined?graphVertex(obj.vertex):
+      obj.stop?stopVertex(obj.stop):vertex(obj.x,obj.y);
+    const tangent=obj.angle===undefined?null:pegVertex(obj.tangent);
+    return {obj,p,tangent};
+  })];
+  const railStations=[...$("rail").querySelectorAll("circle")].map(el=>[el,pegVertex(+el.dataset.peg)]);
+  // The city's area on the map: the cells its lines pass through, with the gaps between lines up
+  // to CITY.close apart and every space they enclose, such as the inside of a ring road. Exit
+  // arrows end outside it, so a line leaving the city is seen to leave it.
+  const CITY={cell:50,close:350};
+  let city=null;
+  function buildCityArea(){
+    const c=CITY.cell, r=Math.ceil(CITY.close/c), lines=trips.flatMap(t=>t.layers.map(l=>l.drawn).filter(Boolean));
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(const P of lines) for(const [x,y] of P){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
+    if(!isFinite(x0)){city=null;return;}
+    const pad=r+2, ox=x0-pad*c, oy=y0-pad*c, nx=Math.ceil((x1-x0)/c)+2*pad+1, ny=Math.ceil((y1-y0)/c)+2*pad+1;
+    let A=new Uint8Array(nx*ny);
+    for(const P of lines) for(let k=1;k<P.length;k++){
+      const [a,b]=P[k-1],[e,f]=P[k],n=Math.max(1,Math.ceil(Math.hypot(e-a,f-b)/(c/2)));
+      for(let t=0;t<=n;t++) A[Math.floor((b+(f-b)*t/n-oy)/c)*nx+Math.floor((a+(e-a)*t/n-ox)/c)]=1;
+    }
+    // Square-window dilation (max) or erosion (min), one axis at a time.
+    const sweep=(S,max)=>{
+      for(const [len,count,stride,step] of [[nx,ny,nx,1],[ny,nx,1,nx]]){
+        const T=new Uint8Array(S.length);
+        for(let q=0;q<count;q++) for(let i=0;i<len;i++){
+          let v=max?0:1;
+          for(let d=-r;d<=r&&v!==(max?1:0);d++){const j=i+d; v=(j<0||j>=len)?(max?v:0):S[q*stride+j*step];}
+          T[q*stride+i*step]=v;
+        }
+        S=T;
+      }
+      return S;
+    };
+    const grown=sweep(A,true), outside=new Uint8Array(nx*ny), queue=[];
+    for(let i=0;i<nx;i++) for(const j of [0,ny-1]) queue.push(j*nx+i);
+    for(let j=0;j<ny;j++) for(const i of [0,nx-1]) queue.push(j*nx+i);
+    while(queue.length){
+      const k=queue.pop();
+      if(outside[k]||grown[k]) continue;
+      outside[k]=1;
+      const i=k%nx, j=(k-i)/nx;
+      if(i>0) queue.push(k-1); if(i<nx-1) queue.push(k+1); if(j>0) queue.push(k-nx); if(j<ny-1) queue.push(k+nx);
+    }
+    for(let k=0;k<A.length;k++) A[k]=outside[k]?0:1;
+    city={ox,oy,c,nx,ny,cells:sweep(A,false)};
+  }
+  const inCity=(x,y)=>{
+    if(!city) return false;
+    const i=Math.floor((x-city.ox)/city.c), j=Math.floor((y-city.oy)/city.c);
+    return i>=0&&j>=0&&i<city.nx&&j<city.ny&&city.cells[j*city.nx+i]===1;
+  };
+  const bend=$("bend");
+  bend.value=Math.round(strength*1000);
+  function applyLayout() {
+    stopLink=null;
+    const anchor=(camera.s>camera.fit) && Object.values(D.stops).reduce((best,p)=>
+      Math.hypot(p.x-camera.x,p.y-camera.y)<Math.hypot(best.x-camera.x,best.y-camera.y)?p:best);
+    const offset=anchor && [camera.x-anchor.x,camera.y-anchor.y];
+    for(const {el,parts} of outlines) el.setAttribute("d",parts.map(({points,closed})=>
+      "M"+points.map(p=>{const [x,y]=locate(p);return `${x.toFixed(1)},${y.toFixed(1)}`;}).join(" ")+(closed?"Z":"")).join(""));
+    for(const edge of network) edge.at=edge.points.map(locate);
+    for(const {spec,edges} of Object.values(graphs)) edges.forEach((edge,i)=>{
+      edge.track=roundTrack(network[i].at,spec.tolerance,Math.max(spec.radius,edge.half+spec.pitch));
+      edge.length=trackLength(edge.track);
+    });
+    for(const {line,layers,group,steps,cut,limited} of trips) {
+      for(const layer of layers) {
+        // A limited trip is drawn in dashes (see network.js `dashSpans`), with round caps
+        // lengthening each by the line's width.
+        const dash=limited && graphs[layer.level].spec.dash;
+        const curve=drawTrip(graphs[layer.level],steps,group,dash,cut);
+        layer.el.setAttribute("d",dash?curve.dashed:curve.d);line[layer.arrows]=curve.arrows;
+        layer.hit?.setAttribute("d",curve.d);
+        layer.drawn=curve.points;
+        // Each road's points run outwards, from the city to where it leaves the map.
+        layer.out={};
+        for(const [end,part] of [["from",curve.before],["to",curve.after]]) if(layer.roads[end]) {
+          layer.roads[end].setAttribute("d",part.d);
+          layer.out[end]=end==="from"?part.points.slice().reverse():part.points;
+        }
+      }
+    }
+    buildCityArea();
+    for(const {obj,p,tangent} of locations){
+      [obj.x,obj.y]=locate(p);
+      if(tangent) {
+        const [x,y]=locate(tangent);
+        obj.angle=(Math.atan2(y-obj.y,x-obj.x)*180/Math.PI+270)%180-90;
+      }
+    }
+    for(const g of allStops){
+      const p=D.stops[g.dataset.stop];g.setAttribute("transform",`translate(${p.x} ${p.y})`);
+    }
+    const stops=Object.values(D.stops), xs=stops.map(p=>p.x), ys=stops.map(p=>p.y), wasFit=camera.s===camera.fit;
+    // The whole map leaves room for each road out to end clear of the city, with its name: where
+    // the layout draws its end among the city's lines, its arrow runs on until clear.
+    for(const l of D.labels) if(l.kind==="exit"){
+      const ends=l.trips.map(([id,end])=>tripById.get(id)?.layers[1].out?.[end]).filter(P=>P?.length>1);
+      if(!ends.length) continue;
+      const P=ends[0], E=P.at(-1), B=P[Math.max(0,P.length-6)], n=Math.hypot(E[0]-B[0],E[1]-B[1])||1;
+      const ux=(E[0]-B[0])/n, uy=(E[1]-B[1])/n;
+      let d=0; while(d<5000 && inCity(E[0]+ux*d,E[1]+uy*d)) d+=CITY.cell;
+      xs.push(E[0]+ux*(d+300)); ys.push(E[1]+uy*(d+300));
+    }
+    Object.assign(extent,{x0:Math.min(...xs)-350,y0:Math.min(...ys)-350,x1:Math.max(...xs)+350,y1:Math.max(...ys)+350});
+    if(camera.w){camera.fit=fitScale();if(wasFit) fit(); else if(camera.s<camera.fit) camera.s=camera.fit;}
+    for(const [el,p] of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
+    if(anchor){camera.x=anchor.x+offset[0];camera.y=anchor.y+offset[1];panLimit();}
+    const table=layout.reductions,i=strength*(table.length-1),k=Math.max(0,Math.min(table.length-2,Math.floor(i)));
+    const pct=Math.round(100*(table.length>1?table[k]+(i-k)*(table[k+1]-table[k]):table[0]));
+    $("bend-value").textContent=!layout.sample?"No reference corridors in this extract":
+      `${Math.abs(pct)}% ${pct<0?"more":"less"} excess length than geography · median of ${layout.sample} local bus corridors`;
+    schedule();
+  }
+  let layoutFrame=0;
+  function changeLayout(){
+    strength=Number(bend.value)/1000;
+    if(!layoutFrame) layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;applyLayout();});
+  }
+  bend.oninput=changeLayout;
+  // Actual geography has nothing to straighten.
+  $("layout").hidden=trueScale;
+  $("north").lastElementChild.textContent=trueScale?"N":"≈ N";
+  if(layout.style==="chicago") $("nyc").textContent="ברירת מחדל · Chicago diagram";
+  $("nyc").onclick=()=>{bend.value=Math.round(layout.straight*1000);changeLayout();};
+  applyLayout();
+  const paletteButtons = new Map();
+  // Lines stack in the build's order: where lines cross, the busier family goes over. A hovered or
+  // selected route, or the routes of a selected stop or destination, rise above all other lines.
+  const stacks=["overview","detail"].map(id=>({el:$(id),base:[...$(id).children]}));
+  // Each route's place in that order, by its highest direction.
+  const rank=new Map(stacks[0].base.map((p,i)=>[p.dataset.route,i]));
+  // The selected routes; several may be chosen together, each in all its directions or one.
+  const chosen=()=>new Set(selection?.routes||[]);
+  const chosenDirection=n=>selection?.trips?.[n] && D.lines[n].find(d=>d.id===selection.trips[n]);
+  function emphasize() {
+    const numbers = new Set(hover ? [hover] : selection?.routes || []);
+    const trips = hover ? {} : selection?.trips || {};
+    const sid = selection?.stop;
+    const going = !numbers.size && selection?.destination && new Set(D.destinations[selection.destination].routes);
+    // Whether a line is one of those shown in full; null when nothing is selected.
+    const shown=(route,trip)=>numbers.size ? numbers.has(route) && (!trips[route] || trip===trips[route]) :
+      going ? going.has(route) : sid ? selection.local.includes(route) : null;
+    for (const p of allPaths) p.classList.toggle("muted", shown(p.dataset.route,p.dataset.trip)===false);
+    const lifted=p=>shown(p.dataset.route,p.dataset.trip)===true;
+    for(const {el,base} of stacks){
+      const order=[...base.filter(p=>!lifted(p)),...base.filter(lifted)];
+      if(order.some((p,i)=>el.children[i]!==p)) el.append(...order);
+    }
+    const served=id=>{
+      const routes=D.stops[id].routes;
+      return numbers.size ? [...numbers].some(n=>trips[n] ? D.lines[n].find(d=>d.id===trips[n]).stops.includes(id) : routes.includes(n)) :
+        going ? routes.some(n=>going.has(n)) : sid ? routes.some(n=>selection.local.includes(n)) : true;
+    };
+    for (const g of allStops) {
+      const id=g.dataset.stop;
+      g.classList.toggle("picked", Boolean(sid && selection.ids.includes(id)));
+      g.classList.toggle("dim-stop", !served(id));
+    }
+    // The other routes fade, or are hidden altogether when the rider asks.
+    svg.classList.toggle("hide-others", hideOthers && Boolean(selection));
+    const pressed=chosen();
+    for (const [n,b] of paletteButtons) b.setAttribute("aria-pressed",String(pressed.has(n)));
+    schedule();
+  }
+  function button(text, fn, cls) {
+    const b=create("button",text,cls);
+    b.type="button"; b.onclick=fn;
+    return b;
+  }
+  // A route whose every direction is limited service is shown dashed and hollow wherever its
+  // number appears, as its line is.
+  const limitedRoute = n => D.lines[n].every(d=>d.limited);
+  function bullet(n) {
+    const i=D.family[n], limited=limitedRoute(n);
+    const b=button(n,e=>pickRoute(n,e),"bullet f"+i+(limited?" limited":""));
+    b.style.setProperty("--ink",inks[i]); b.setAttribute("aria-label",`Route ${n}${limited?", limited service":""}`);
+    return b;
+  }
+  function svgBullet(n,cx,cy,r,size,extra={}) {
+    const limited=limitedRoute(n), g=makeSvg("g",{class:`f${D.family[n]}${limited?" limited-bullet":""}`,"data-route":n,
+      style:`--ink:${inks[D.family[n]]}`,...extra});
+    g.append(makeSvg("circle",limited ? {cx,cy,r:r-.9,fill:"var(--cp-surface)",stroke:"var(--line)","stroke-width":1.8,
+      "stroke-dasharray":`${(.55*r).toFixed(1)} ${(.3*r).toFixed(1)}`} : {cx,cy,r,fill:"var(--line)",stroke:"var(--cp-surface)","stroke-width":1}),
+      makeSvg("text",{x:cx,y:cy+.36*size,class:"badge-text","font-size":size,"text-anchor":"middle"},n));
+    return g;
+  }
+  const platformText = s => s.platform ? ` · רציף ${s.platform} / Platform ${s.platform}` : "";
+  // Choosing a route in the list adds it to those shown, or takes it away again. A route chosen on
+  // the map or by its number replaces the selection; with Ctrl, ⌘ or Shift held it is added or taken away.
+  function toggleRoute(n, scroll=true) {
+    const routes=[...(selection?.routes||[])], trips={...(selection?.trips||{})}, i=routes.indexOf(n);
+    if(i<0) routes.push(n); else {routes.splice(i,1); delete trips[n];}
+    choose(routes.length?{routes,trips}:null, scroll);
+  }
+  const pickRoute=(n,e)=>e?.ctrlKey||e?.metaKey||e?.shiftKey ? toggleRoute(n) : choose({routes:[n]});
+  function routeCard(n, next) {
+    const card=create("div",undefined,"route-card"), trip=next.trips?.[n], title=create("h3",`קו ${n} · Route ${n}`);
+    if(next.routes.length>1){
+      const remove=button("×",()=>toggleRoute(n),"remove"); remove.setAttribute("aria-label",`Remove route ${n}`);
+      title.append(remove);
+    }
+    card.append(title);
+    const lines=D.lines[n];
+    const picker=create("select"); picker.setAttribute("aria-label",`Route ${n} travel direction`);
+    picker.append(new Option("כל הכיוונים · All directions",""));
+    for (const d of lines) picker.append(new Option(`${d.head.he} · ${d.trips} trips`,d.id));
+    picker.value=trip || "";
+    picker.onchange=()=>{
+      const trips={...next.trips}; if(picker.value) trips[n]=picker.value; else delete trips[n];
+      choose({routes:next.routes,trips});
+    };
+    card.append(picker);
+    for (const d of lines.filter(d=>!trip || d.id===trip)) {
+      // A route that leaves the city is named by where it comes from or goes to.
+      const a=d.from || D.stops[d.start], b=d.to || D.stops[d.end];
+      const endpoints=create("p",`${a.he} ← ${b.he}`); endpoints.dir="rtl";
+      card.append(endpoints,create("small",[a.en,b.en].filter(Boolean).join(" → ")),
+        create("p",`${d.trips} trips/day · ${d.peak} from 07–09 · ${d.first}–${d.last}${d.limited?" · limited":""}`));
+      if (trip) {
+        const stopList=create("select"); stopList.setAttribute("aria-label","Stops in travel order");
+        stopList.append(new Option(d.from || d.to ? "תחנות בעיר לפי הסדר · Stops in the city, in order" :
+          "תחנות לפי הסדר · Stops in order",""));
+        for (const [i,id] of d.stops.entries()) stopList.append(new Option(`${i+1}. ${D.stops[id].he}`,id));
+        stopList.onchange=()=>{if(stopList.value){stopAt(stopList.value,true);setDrawer(false);}}; card.append(stopList);
+      }
+    }
+    return card;
+  }
+  function choose(next, scroll=true) {
+    selection=next; hover=null;
+    const info=$("info"); info.replaceChildren(); info.hidden=!next;
+    $("matches").replaceChildren();
+    if (next) {
+      info.append(button("×",()=>choose(null),"clear"));
+      info.firstChild.setAttribute("aria-label","Clear selection");
+      const hide=create("label",undefined,"hide-others"), box=create("input");
+      box.type="checkbox"; box.checked=hideOthers;
+      box.onchange=()=>{hideOthers=box.checked;emphasize();remember();};
+      hide.append(box,"הסתר קווים אחרים · Hide other routes");
+      if (next.stop) {
+        const s=D.stops[next.stop], title=create("h3",s.he); title.dir="auto"; info.append(title,create("small",s.en),hide);
+        const single=next.ids.length===1, kinds=next.ids.map(i=>D.stops[i].kind);
+        info.append(create("p",`${kinds.includes("terminal")?"Terminus":kinds.includes("junction")?"Route junction":"Stop"} · ${s.code}${single?platformText(s):""}`));
+        for(const id of next.ids) {
+          const p=D.stops[id], chips=create("div",undefined,"chips");
+          if(!single) info.append(create("small",p.platform?`רציף ${p.platform} / Platform ${p.platform}`:`Stop ${id} · platform not specified`));
+          for(const n of p.routes) chips.append(bullet(n));
+          info.append(chips);
+        }
+      } else if (next.routes) {
+        info.append(hide);
+        for (const n of next.routes) info.append(routeCard(n,next));
+      } else if (next.destination) {
+        const d=D.destinations[next.destination], title=create("h3",next.destination), chips=create("div",undefined,"chips");
+        title.dir="auto";
+        for (const n of d.routes) chips.append(bullet(n));
+        info.append(title,create("small",d.en),hide,create("p","קווים שממשיכים לשם · Routes continuing there"),chips);
+      }
+    }
+    emphasize();
+    remember();
+    if(next && scroll && guide.classList.contains("open")) info.scrollIntoView({block:"nearest"});
+  }
+  $("date").textContent=D.date;
+  $("intro").textContent=`${D.numbers.length} routes · ${D.colors.length} corridor families. Choose routes to see them together, with their directions and trips; choose a route again to take it away.`;
+  // The rules deciding what the map shows, from the build's own settings.
+  const R=D.rules, day=new Date(D.date+"T12:00");
+  const dayHe=day.toLocaleDateString("he-IL",{weekday:"long"}), dayEn=day.toLocaleDateString("en-GB",{weekday:"long"});
+  for(const [he,en] of [
+    [`כל קו שעוצר ב${R.city.he} לפחות ${R.stops} פעמים בתחנות שאפשר לעלות בהן ולרדת בהן, ללא קשר למספר הקו או למפעיל.${[R.extent[0],R.passing[0]].filter(Boolean).map(t=>" "+t).join("")}`,
+     `Every route making at least ${R.stops} stops in ${R.city.en} where riders may both board and alight, whatever its number or operator.${[R.extent[1],R.passing[1]].filter(Boolean).map(t=>" "+t).join("")}`],
+    [`קווי הסעה לתלמידים אינם מוצגים: עד ${R.limited} נסיעות בכיוון, שמתחילות או מסתיימות בבית ספר.`,
+     `School runs are left out: directions with at most ${R.limited} trips that start or end at a school.`],
+    ["קו שמגיע ממקום אחר או ממשיך אליו מצויר רק בתוך העיר. מעבר לתחנה האחרונה בעיר הוא ממשיך כקו בהיר, בלי תחנות, אל חץ שמציין לאן. חץ שפונה פנימה מציין כביש שבו האוטובוסים רק נכנסים לעיר, ומאין.",
+     "A route from or to elsewhere is drawn within the city only. Past its last stop in the city it runs on as a pale line, without stops, to an arrow naming where it goes. An arrow pointing in marks a road buses only come in by, naming where from."],
+    [`לפי לוח הזמנים של ${dayHe}, ${D.date}; קווים שאינם נוסעים ביום זה אינם מוצגים.`,
+     `As scheduled on ${dayEn}, ${D.date}; routes not running that day are left out.`],
+    [`קו מקווקו: עד ${R.limited} נסיעות בכיוון ביום זה. הקיווקו מציין רק שירות מוגבל.`,
+     `Dashed: at most ${R.limited} trips in that direction that day. Dashes mean limited service only.`],
+    [`כל צבע הוא משפחת קווים, המצוירת כקו אחד במקום שבו הקווים נוסעים יחד. ${R.approved?"המשפחות אושרו.":"החלוקה למשפחות היא הצעה שממתינה לבדיקה."}`,
+     `Each colour is a family of routes, drawn as one line where they run together. ${R.approved?"Families approved.":"Families proposed, pending review."}`]]) {
+    const item=create("li"), text=create("span",he); text.dir="rtl"; text.lang="he";
+    item.append(text,create("small",en)); $("rules").append(item);
+  }
+  $("limited-key").textContent=`עד ${R.limited} נסיעות בכיוון · Up to ${R.limited} trips per direction on this date`;
+  // The route key, as on the official city maps: each route with the places it runs between, as
+  // its buses' headsigns name them (⇄ both ways, ← one way, ↺ a loop).
+  function routeEnds(n) {
+    const pairs=[];
+    for(const d of [...D.lines[n]].sort((a,b)=>b.trips-a.trips)) {
+      const back=pairs.find(p=>p.a.he===d.head.he && p.b.he===d.origin.he && p.a.he!==p.b.he);
+      if(back) back.both=true;
+      else if(!pairs.some(p=>p.a.he===d.origin.he && p.b.he===d.head.he)) pairs.push({a:d.origin,b:d.head,both:false});
+    }
+    // A second pair only where one number covers two unrelated routes, as when two operators share it.
+    const shown=pairs.filter((p,i)=>!i || ![p.a.he,p.b.he].some(x=>[pairs[0].a.he,pairs[0].b.he].includes(x))).slice(0,2);
+    const english=shown.every(({a,b})=>a.en && b.en);
+    return [shown.map(({a,b,both})=>a.he===b.he?`${a.he} ↺`:`${a.he} ${both?"⇄":"←"} ${b.he}`).join(" · "),
+      english ? shown.map(({a,b,both})=>a.he===b.he?`${a.en} ↺`:`${a.en} ${both?"⇄":"→"} ${b.en}`).join(" · ") : ""];
+  }
+  for (const i of D.colors.keys()) {
+    const row=create("div",undefined,"family-row f"+i);
+    for (const n of D.numbers.filter(n=>D.family[n]===i)) {
+      const entry=button("",()=>{
+        // The list stays put under the pointer as the selection above it grows or shrinks.
+        const top=entry.getBoundingClientRect().top;
+        toggleRoute(n,false);
+        guide.scrollTop+=entry.getBoundingClientRect().top-top;
+      },"route-entry"), [he,en]=routeEnds(n);
+      const b=create("span",n,"bullet f"+i+(limitedRoute(n)?" limited":"")), ends=create("span",undefined,"ends"), names=create("span",he);
+      b.style.setProperty("--ink",inks[i]); names.dir="rtl"; names.lang="he";
+      ends.append(names); if(en) ends.append(create("small",en));
+      entry.append(b,ends); entry.setAttribute("aria-label",`Route ${n}${limitedRoute(n)?", limited service":""}: ${en||he}`);
+      paletteButtons.set(n,entry);
+      entry.onpointerenter=e=>{if(e.pointerType==="mouse" && !selection){hover=n;emphasize();}};
+      entry.onpointerleave=()=>{if(hover){hover=null;emphasize();}};
+      row.append(entry);
+    }
+    $("palette").append(row);
+  }
+  const places=Object.entries(D.destinations);
+  $("connections").hidden=$("exit-key").hidden=!places.length;
+  const kinds=Object.keys(ICONS).filter(k=>D.labels.some(l=>l.kind==="landmark" && l.icon===k));
+  $("landmark-key").hidden=!kinds.length;
+  for(const k of kinds) {
+    const svgIcon=makeSvg("svg",{viewBox:"-7 -7 14 14","aria-hidden":"true"}), [fill,stroke]=ICONS[k].d;
+    svgIcon.append(makeSvg("rect",{x:-6.5,y:-6.5,width:13,height:13,rx:3,class:"landmark-box"}),makeSvg("path",{d:fill,class:"landmark-icon"}));
+    if(stroke) svgIcon.append(makeSvg("path",{d:stroke,class:"landmark-stroke"}));
+    const item=create("span",undefined); item.append(svgIcon,ICONS[k].name); $("landmark-key").append(item);
+  }
+  for (const [place,d] of places) {
+    const b=button(place,()=>{fit();choose({destination:place});setDrawer(false);});
+    // Isolate each number so a Hebrew suffix (60א) does not reorder the list.
+    const routes=d.routes.map(n=>`\u2068${n}\u2069`).join(" · ");
+    b.append(create("small",[d.en,routes].filter(Boolean).join(" · "))); $("cities").append(b);
+  }
+  // The selection is kept in the query, after the city and style, which loader.js sets; the
+  // style picker carries it to the same city's other styles.
+  function remember() {
+    const q=new URLSearchParams(location.search), s=selection;
+    for(const key of ["route","trip","stop","destination","hide"]) q.delete(key);
+    if(s?.routes){for(const n of s.routes){q.append("route",n);if(s.trips?.[n])q.append("trip",s.trips[n]);}}
+    else if(s?.stop) q.set("stop",s.stop);
+    else if(s?.destination) q.set("destination",s.destination);
+    if(s && hideOthers) q.set("hide","1");
+    history.replaceState(null,"","?"+q+location.hash);
+  }
+  const searchable=Object.entries(D.stops).map(([id,s])=>[id,`${s.he} ${s.en} ${s.code} ${id}`.toLocaleLowerCase()]);
+  $("lookup").oninput=()=>{
+    const out=$("matches"); out.replaceChildren();
+    const q=$("lookup").value.trim().toLocaleLowerCase();
+    if (!q) return;
+    const results=searchable.filter(([,v])=>v.includes(q)).slice(0,12);
+    if (!results.length) out.append(create("p","No scheduled stop found."));
+    for (const [id] of results) {
+      const s=D.stops[id], b=button(s.he,()=>{stopAt(id,true); $("lookup").value=""; setDrawer(false);});
+      b.append(create("small",`${s.en} · ${s.code}${platformText(s)}`)); out.append(b);
+    }
+  };
+  $("lookup").onkeydown=e=>{if(e.key==="Enter") $("matches").querySelector("button")?.click();};
+  $("in").onclick=()=>zoom(1.65); $("out").onclick=()=>zoom(1/1.65); $("fit").onclick=fit;
+  $("theme").onclick=()=>{
+    document.documentElement.dataset.theme=document.documentElement.dataset.theme==="dark"?"light":"dark";
+    schedule();
+  };
+
+  const ctx=document.createElement("canvas").getContext("2d"), widths=new Map();
+  function textWidth(text,size,weight) {
+    const key=`${size}/${weight}/${text}`;
+    if (!widths.has(key)) {
+      ctx.font=`${weight} ${size}px "Segoe UI", Arial, sans-serif`;
+      widths.set(key,ctx.measureText(text).width);
+    }
+    return widths.get(key);
+  }
+  const order={station:1,terminus:2,place:3,exit:4,terminal:5,junction:6,landmark:7,street:8};
+  D.labels.sort((a,b)=>order[a.kind]-order[b.kind] || Number(!!b.major)-Number(!!a.major));
+  function nearestServingLine(id,detail) {
+    if(stopLink?.id===id && stopLink.detail===detail) return stopLink.point;
+    const {x,y}=D.stops[id];
+    let best=Infinity,point=null;
+    for(const {line,layers} of trips) {
+      if(!line.stops.includes(id)) continue;
+      const pts=layers[detail?0:1].drawn;
+      for(let i=1;i<pts.length;i++) {
+        const [a,b]=pts[i-1],[c,d]=pts[i],dx=c-a,dy=d-b;
+        const t=Math.min(1,Math.max(0,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy || 1)));
+        const u=a+t*dx,v=b+t*dy,dist=(u-x)**2+(v-y)**2;
+        if(dist<best){best=dist;point=[u,v];}
+      }
+    }
+    stopLink={id,detail,point};return point;
+  }
+  function annotations(detail) {
+    const {w,h,s}=camera, frag=document.createDocumentFragment(), used=[], exitArrows=[], named=new Map();
+    // Exit arrows reserve their own shape, the shaft and the curves into it, as segments with a
+    // half-width, not their bounding boxes: a diagonal arrow's box would fill the space by its head.
+    const overlaps=(r,b)=>r[0]<b[2]&&r[2]>b[0]&&r[1]<b[3]&&r[3]>b[1];
+    const ptSeg=(p,a,b)=>{
+      const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));
+      return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);
+    };
+    const crosses=(a,b,r)=>{
+      let t0=0,t1=1;const dx=b[0]-a[0],dy=b[1]-a[1];
+      for(const [p,q] of [[-dx,a[0]-r[0]],[dx,r[2]-a[0]],[-dy,a[1]-r[1]],[dy,r[3]-a[1]]]){
+        if(!p){if(q<0)return false;continue;}
+        const t=q/p; if(p<0)t0=Math.max(t0,t); else t1=Math.min(t1,t); if(t0>t1)return false;
+      }
+      return true;
+    };
+    const segRect=(a,b,r)=>crosses(a,b,r)?0:Math.min(...[[r[0],r[1]],[r[2],r[1]],[r[0],r[3]],[r[2],r[3]]].map(p=>ptSeg(p,a,b)),
+      ...[a,b].map(p=>Math.hypot(Math.max(r[0]-p[0],0,p[0]-r[2]),Math.max(r[1]-p[1],0,p[1]-r[3]))));
+    const onArrow=(r,ignore)=>exitArrows.some(a=>a!==ignore&&overlaps(r,a.bounds)&&a.caps.some(c=>segRect(c.a,c.b,r)<c.r));
+    function available(x,y,ww,hh,ignore) {
+      const r=[x-ww/2-3,y-hh/2-2,x+ww/2+3,y+hh/2+2];
+      if (r[0]<3 || r[1]<4 || r[2]>w-3 || r[3]>h-4 || used.some(b=>overlaps(r,b)) || onArrow(r,ignore)) return false;
+      used.push(r);return true;
+    }
+    const bounds=svg.getBoundingClientRect();
+    for (const id of ["tools","scale","north","browse"]) {
+      const b=$(id).getBoundingClientRect();
+      if (b.width) used.push([b.left-bounds.left-3,b.top-bounds.top-3,b.right-bounds.left+3,b.bottom-bounds.top+3]);
+    }
+    const header=document.querySelector(".map-heading").getBoundingClientRect();
+    if(header.width) used.push([0,0,header.right-bounds.left+3,header.bottom-bounds.top+3]);
+    const picked=selection?.stop, chosenRoutes=chosen();
+    const selectedNumbers=selection?.routes ? selection.routes : picked ? selection.local : [];
+    // Each selected route shown in one direction has arrows along it.
+    const selectedDirs=hover ? [] : [...chosenRoutes].map(chosenDirection).filter(Boolean);
+    const arrows=line=>detail ? line.arrows : line.overviewArrows;
+    for (const dir of selectedDirs) for (const [x,y,angle] of arrows(dir)) {
+      const [sx,sy]=pagePoint(x,y);
+      if(sx<0||sx>w||sy<0||sy>h) continue;
+      frag.append(makeSvg("path",{d:"M-3,-3 2,0 -3,3",transform:`translate(${sx} ${sy}) rotate(${angle})`,
+        fill:"none",stroke:"var(--cp-text)","stroke-width":1.4}));
+    }
+    const selectedStop=picked?{...D.stops[picked],kind:"selected",stop:picked}:null;
+    // Screen cells the drawn lines pass through, so a badge or landmark can stand clear of them.
+    const CELL=6, inked=new Set();
+    for(const t of trips) for(const pts of [t.layers[detail?0:1].drawn,...Object.values(t.layers[detail?0:1].out||{})]) {
+      if(!pts) continue;
+      let prev=null;
+      for(const p of pts) {
+        const q=pagePoint(p[0],p[1]);
+        if(prev && !((prev[0]<0&&q[0]<0)||(prev[0]>w&&q[0]>w)||(prev[1]<0&&q[1]<0)||(prev[1]>h&&q[1]>h))) {
+          const n=Math.ceil(Math.hypot(q[0]-prev[0],q[1]-prev[1])/(CELL/2));
+          for(let k=0;k<=n;k++) inked.add(Math.floor((prev[0]+(q[0]-prev[0])*k/n)/CELL)+","+Math.floor((prev[1]+(q[1]-prev[1])*k/n)/CELL));
+        }
+        prev=q;
+      }
+    }
+    function ink(x,y,ww,hh) {
+      let hits=0;
+      for(let i=Math.floor((x-ww/2)/CELL);i<=Math.floor((x+ww/2)/CELL);i++)
+        for(let j=Math.floor((y-hh/2)/CELL);j<=Math.floor((y+hh/2)/CELL);j++) hits+=inked.has(i+","+j);
+      return hits;
+    }
+    // A terminus, as on the official city maps: the place its routes' headsigns name, over the
+    // numbers of the routes ending there, beside the stop and as clear of the lines as it can be.
+    const badges=[];
+    function terminusBadge(l) {
+      const routes=selection?.routes || picked ? l.routes.filter(n=>selectedNumbers.includes(n)) : selection ? [] : l.routes;
+      if(!routes.length) return;
+      const [px,py]=pagePoint(l.x,l.y);
+      if(px<-80||py<-80||px>w+80||py>h+80) return;
+      const english=l.en||"", tw=Math.max(textWidth(l.he,12,700),textWidth(english,10,600))+12, th=english?28:18;
+      const per=Math.min(routes.length,Math.max(4,Math.ceil(Math.sqrt(2*routes.length)))), rows=Math.ceil(routes.length/per);
+      const bw=Math.max(tw,per*17), bh=th+3+rows*17, gap=10;
+      const opts=[[0,-bh/2-gap],[0,bh/2+gap],[bw/2+gap,0],[-bw/2-gap,0],
+        [bw/2+gap,-bh/2-gap],[-bw/2-gap,-bh/2-gap],[bw/2+gap,bh/2+gap],[-bw/2-gap,bh/2+gap]]
+        .map(([dx,dy])=>[Math.min(w-bw/2-5,Math.max(bw/2+5,px+dx)),Math.min(h-bh/2-5,Math.max(bh/2+5,py+dy))])
+        .map(([x,y],k)=>[ink(x,y,bw,bh),k,x,y]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+      for(const [,,x,y] of opts) {
+        if(!available(x,y,bw,bh)) continue;
+        const top=-bh/2, g=makeSvg("g",{transform:`translate(${x} ${y})`,"data-kind":"terminus"});
+        const name=makeSvg("g",{"data-stop":l.stop,class:"terminus-name"});
+        name.append(makeSvg("rect",{x:-tw/2,y:top,width:tw,height:th,rx:5}),
+          makeSvg("text",{y:top+13,"font-size":12,"font-weight":700,direction:"rtl","text-anchor":"middle"},l.he));
+        if(english) name.append(makeSvg("text",{y:top+24.5,"font-size":10,"font-weight":600,"text-anchor":"middle",class:"sub"},english));
+        g.append(name);
+        routes.forEach((n,i)=>{
+          const row=Math.floor(i/per), inRow=Math.min(per,routes.length-row*per);
+          const cx=(i%per-(inRow-1)/2)*17, cy=top+th+3+row*17+8.5;
+          g.append(svgBullet(n,cx,cy,7.8,n.length>2?7.4:9));
+        });
+        const ex=Math.max(x-bw/2,Math.min(x+bw/2,px)), ey=Math.max(y-bh/2,Math.min(y+bh/2,py));
+        frag.append(makeSvg("line",{x1:px,y1:py,x2:ex,y2:ey,class:"terminus-leader"}),g);
+        badges.push([l.he,px,py]);return;
+      }
+    }
+    // Landmarks a rider finds the way by, drawn as small symbols, as on the official city maps.
+    function landmark(l) {
+      if(!detail && !l.major) return;
+      const [px,py]=pagePoint(l.x,l.y);
+      if(px<-10||py<-10||px>w+10||py>h+10) return;
+      for(const [dx,dy] of [[0,0],[0,-15],[0,15],[15,0],[-15,0]]) {
+        const x=px+dx,y=py+dy;
+        if(ink(x,y,14,14) || !available(x,y,14,14)) continue;
+        const [fill,stroke]=ICONS[l.icon].d, g=makeSvg("g",{transform:`translate(${x} ${y})`,"data-kind":"landmark"});
+        g.append(makeSvg("rect",{x:-7,y:-7,width:14,height:14,rx:3,class:"landmark-box"}),makeSvg("path",{d:fill,class:"landmark-icon"}));
+        if(stroke) g.append(makeSvg("path",{d:stroke,class:"landmark-stroke"}));
+        const title=makeSvg("title",{});title.textContent=[l.he,l.en].filter(Boolean).join(" · ");g.append(title);
+        frag.append(g);
+        // Named where there is room at close range, and for the major ones.
+        if(l.major || s>=.42) {
+          const ww=textWidth(l.he,10,600)+6;
+          for(const side of [1,-1]) {
+            const tx=x+side*(7+3+ww/2);
+            if(!available(tx,y,ww,13)) continue;
+            frag.append(makeSvg("text",{x:tx,y:y+3.5,"font-size":10,"font-weight":600,"text-anchor":"middle",direction:"rtl",class:"landmark-name"},l.he));
+            break;
+          }
+        }
+        return;
+      }
+    }
+    function place(l) {
+      const [px,py]=pagePoint(l.x,l.y), type=l.kind;
+      const active=l===selectedStop;
+      if(px<-22||py<-22||px>w+22||py>h+22) return;
+      if(!active && ((type==="place" && !l.major && s<.135) ||
+          (type==="street" && s<(l.major?.24:.41)) || (type==="terminal" && s<.20) ||
+          (type==="junction" && s<.48))) return;
+      if(l.stop && l!==selectedStop && (l.stop===picked || (selectedNumbers.length &&
+          !selectedNumbers.some(n=>D.stops[l.stop].routes.includes(n))))) return;
+      const bare=t=>t.replace(/["'״׳]/g,"");
+      if(type==="place" && badges.some(([n,bx,by])=>(bare(l.he).includes(bare(n))||bare(n).includes(bare(l.he))) && Math.hypot(px-bx,py-by)<300)) return;
+      const name=(l.stop?"stop":type)+"/"+l.he;
+      if(named.get(name)?.some(p=>Math.hypot(px-p[0],py-p[1]) < (type==="street"?190:260))) return;
+      const size=type==="street"?11:type==="place"||type==="station"?14:12, weight=type==="street"?500:700;
+      const subsize=size-2, english=l.en && l.en!==l.he ? l.en : "";
+      const ww=Math.max(textWidth(l.he,size,weight),textWidth(english,subsize,500))+9, hh=english?size+subsize+6:size+5;
+      const angle=type==="street"?l.angle:0, rad=angle*Math.PI/180;
+      const bw=Math.abs(ww*Math.cos(rad))+Math.abs(hh*Math.sin(rad)), bh=Math.abs(ww*Math.sin(rad))+Math.abs(hh*Math.cos(rad));
+      const opts=type==="street" ? [[0,-bh/2-3],[0,bh/2+3]] :
+        [[0,-hh/2-6],[0,hh/2+6],[ww/2+6,0],[-ww/2-6,0]];
+      for(const [dx,dy] of opts) {
+        const x=Math.min(w-bw/2-5,Math.max(bw/2+5,px+dx)),y=Math.min(h-bh/2-5,Math.max(bh/2+5,py+dy));
+        if(!available(x,y,bw,bh)) continue;
+        if(!named.has(name)) named.set(name,[]); named.get(name).push([px,py]);
+        if(active) frag.append(makeSvg("line",{x1:px,y1:py,x2:x,y2:y,class:"leader"}));
+        const g=makeSvg("g",{transform:`translate(${x} ${y}) rotate(${angle})`,"text-anchor":"middle","data-kind":type});
+        if(active) g.append(makeSvg("rect",{x:-ww/2,y:-hh/2,width:ww,height:hh,rx:3,class:"label-box"}));
+        g.append(makeSvg("text",{y:english?-1:size/3,"font-size":size,"font-weight":weight,direction:"rtl"},l.he));
+        if(english) g.append(makeSvg("text",{y:subsize+1,"font-size":subsize,"font-weight":500,class:"sub"},english));
+        frag.append(g);return;
+      }
+    }
+    // A route leaving the city runs on, pale and never dashed, since dashes mean limited service,
+    // along the road it takes until it leaves the map, and ends there in an arrowhead named for where
+    // its buses go. Routes on one road out share it as they share a street in the city, and part
+    // where their roads do; routes leaving the map together share one arrowhead, striped like their
+    // lines, with a name for each place they go. Every arrowhead is reserved before any name is
+    // placed, so no name sits on one; the returned function places the names.
+    function exitArrow(group) {
+      const shown=group.filter(l=>!selection || l.he===selection.destination || l.routes.some(n=>chosenRoutes.has(n)));
+      if(!shown.length) return;
+      // A road only buses coming in take points in, its names saying where they come from.
+      const inbound=l=>l.trips.every(([id,end])=>end==="from" || (chosenRoutes.size && !chosenRoutes.has(tripById.get(id)?.route)));
+      const arriving=shown.every(inbound);
+      const spec=graphs[detail?"detail":"overview"].spec, level=detail?0:1;
+      const width=Math.max(2,spec.stroke*s), pitch=Math.max(width+1,spec.pitch*s);
+      const unit=v=>{const n=Math.hypot(...v)||1;return [v[0]/n,v[1]/n];};
+      // Each colour's lane where its road leaves the map, heading the way it runs over its last stretch.
+      const lanes=new Map();
+      for(const l of shown) for(const [id,end] of l.trips){
+        const t=tripById.get(id), P=t?.layers[level].out?.[end];
+        if(!P || P.length<2 || (chosenRoutes.size && !chosenRoutes.has(t.route))) continue;
+        const pts=P.map(p=>pagePoint(...p)), E=pts.at(-1);
+        let k=pts.length-2;
+        while(k>0 && Math.hypot(pts[k][0]-E[0],pts[k][1]-E[1])<Math.max(30,6*width)) k--;
+        const lane=lanes.get(t.group) || {group:t.group,E,T:unit([E[0]-pts[k][0],E[1]-pts[k][1]]),pts,routes:new Set()};
+        lane.routes.add(t.route); lanes.set(t.group,lane);
+      }
+      const seen=([x,y],m=0)=>x>=-m&&y>=-m&&x<=w+m&&y<=h+m;
+      if(!lanes.size || ![...lanes.values()].some(lane=>lane.pts.some(p=>seen(p,40)))) return;
+      const stripes=[...lanes.values()];
+      const C=[0,1].map(i=>stripes.reduce((sum,lane)=>sum+lane.E[i],0)/stripes.length);
+      const [ux,uy]=unit([0,1].map(i=>stripes.reduce((sum,lane)=>sum+lane.T[i],0))), normal=[-uy,ux];
+      // The stripes keep their places across the bundle, a lane apart.
+      stripes.sort((p,q)=>((p.E[0]-C[0])*normal[0]+(p.E[1]-C[1])*normal[1])-((q.E[0]-C[0])*normal[0]+(q.E[1]-C[1])*normal[1]));
+      stripes.forEach((lane,i)=>lane.o=(i-(stripes.length-1)/2)*pitch);
+      const half=(stripes.length-1)/2*pitch+width/2, tail=C;
+      const wing=half+Math.max(3,width/2), head=Math.max(10,1.6*wing);
+      const arrow={caps:[]};
+      let base=head;
+      const pad=wing+2, shaft={a:tail,b:tail,r:pad};
+      // The last stretch of each road is reserved too, where a name would otherwise go.
+      for(const lane of stripes){
+        let run=0;
+        for(let i=lane.pts.length-1;i>0&&run<160;i--){
+          arrow.caps.push({a:lane.pts[i-1],b:lane.pts[i],r:width/2+2});
+          run+=Math.hypot(lane.pts[i][0]-lane.pts[i-1][0],lane.pts[i][1]-lane.pts[i-1][1]);
+        }
+      }
+      arrow.caps.push(shaft);
+      // Where the road's end is beyond the view, its names go where it leaves the view.
+      const lead=stripes[Math.floor(stripes.length/2)].pts, m=12;
+      const inside=p=>p[0]>=m&&p[1]>=m&&p[0]<=w-m&&p[1]<=h-m;
+      const stretch=len=>{
+        arrow.tip=[tail[0]+ux*len,tail[1]+uy*len]; shaft.b=arrow.tip;
+        arrow.edge=!inside(arrow.tip);
+        if(arrow.edge){
+          let k=lead.length-1; while(k>0&&!inside(lead[k])) k--;
+          arrow.at=inside(lead[k])?lead[k]:[Math.min(w-m,Math.max(m,arrow.tip[0])),Math.min(h-m,Math.max(m,arrow.tip[1]))];
+        } else arrow.at=arrow.tip;
+        arrow.mid=[(tail[0]+arrow.at[0])/2,(tail[1]+arrow.at[1])/2];
+        const xs=arrow.caps.flatMap(c=>[c.a[0]-c.r,c.b[0]-c.r,c.a[0]+c.r,c.b[0]+c.r]), ys=arrow.caps.flatMap(c=>[c.a[1]-c.r,c.b[1]-c.r,c.a[1]+c.r,c.b[1]+c.r]);
+        arrow.bounds=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+      };
+      // An arrow ends outside the city: where the layout draws the road's end among the city's
+      // lines, the arrow runs on straight, over them, until its head is clear, beyond the edge of
+      // the view if it must be.
+      const clearOf=([sx,sy],rx,ry=rx)=>{
+        const [wx,wy]=mapPoint(sx,sy), step=Math.max(2,Math.min(10,(city?.c||50)*s/2));
+        for(let dx=-rx;dx<=rx+.01;dx+=Math.min(step,rx||step)) for(let dy=-ry;dy<=ry+.01;dy+=Math.min(step,ry||step))
+          if(inCity(wx+dx/s,wy+dy/s)) return false;
+        return true;
+      };
+      arrow.out=clearOf([tail[0]+ux*base,tail[1]+uy*base],wing+4);
+      const step=Math.max(6,city?city.c*s/3:6);
+      for(let len=base+step;!arrow.out&&len<8*Math.hypot(w,h);len+=step)
+        if(clearOf([tail[0]+ux*len,tail[1]+uy*len],wing+4)){base=len;arrow.out=true;}
+      stretch(base); exitArrows.push(arrow);
+      const g=makeSvg("g",{"data-kind":"exit","data-destination":shown.map(l=>l.he).join("|")});
+      let stretched=false;
+      return ()=>{
+        const names=[];
+        for(const l of shown){
+          const active=l.he===selection?.destination || l.routes.some(n=>chosenRoutes.has(n)), key=`exit/${inbound(l)?"from":"to"}/${l.he}`;
+          if(!detail && !active && named.has(key)) continue;
+          named.set(key,[]);
+          names.push(...placeName(l));
+        }
+        const {tip}=arrow, butt=[tip[0]-ux*(head-.5),tip[1]-uy*(head-.5)];
+        const at=(p,o)=>`${(p[0]+o*normal[0]).toFixed(1)},${(p[1]+o*normal[1]).toFixed(1)}`;
+        const local=(x,v)=>[tip[0]-ux*x+normal[0]*v,tip[1]-uy*x+normal[1]*v];
+        const point=arriving?[local(0,0),local(0,-wing),local(head,0),local(0,wing)]:[local(0,0),local(head,-wing),local(head,wing)];
+        g.append(makeSvg("path",{d:`M${tail.join(",")} L${tip.join(",")}`,class:"exit-hit","stroke-width":Math.max(16,2*wing+6)}),
+          makeSvg("path",{d:`M${tail.join(",")} L${butt.join(",")}`,class:"exit-halo","stroke-width":2*half+3}),
+          makeSvg("path",{d:`M${point.map(p=>p.join(",")).join(" ")}Z`,class:"exit-halo","stroke-width":3}));
+        // Each stripe's share of the arrowhead: the triangle cut along the lines between stripes.
+        const clip=(poly,f)=>poly.flatMap((p,i)=>{
+          const q=poly[(i+1)%poly.length], a=f(p), b=f(q), out=a>=0?[p]:[];
+          return (a<0)!==(b<0) ? [...out,[p[0]+(q[0]-p[0])*a/(a-b),p[1]+(q[1]-p[1])*a/(a-b)]] : out;
+        });
+        const offsetOf=p=>(p[0]-tip[0])*normal[0]+(p[1]-tip[1])*normal[1];
+        stripes.forEach((lane,i)=>{
+          const lo=i?(stripes[i-1].o+lane.o)/2:-Infinity, hi=i<stripes.length-1?(lane.o+stripes[i+1].o)/2:Infinity;
+          const faded=hover && !lane.routes.has(hover);
+          const stripe=makeSvg("g",{class:`f${lane.group}`,opacity:faded?.15:1});
+          const part=clip(clip(point,p=>offsetOf(p)-lo),p=>hi-offsetOf(p));
+          stripe.append(makeSvg("path",{d:`M${lane.E.map(v=>v.toFixed(1)).join(",")} L${at(tail,lane.o)} L${at(butt,lane.o)}`,
+            class:"exit-lane","stroke-width":width}));
+          if(part.length>2) stripe.append(makeSvg("path",{d:`M${part.map(p=>p.map(v=>v.toFixed(1)).join(",")).join(" ")}Z`,class:"exit-head"}));
+          g.append(stripe);
+        });
+        g.append(...names);
+        exitGroups.push([g,stripes.some(lane=>lane.routes.has(hover)),Math.max(...stripes.flatMap(lane=>[...lane.routes].map(n=>rank.get(n)??-1)))]);
+      };
+      function placeName(l){        // Beside the name, as on a terminus badge, the numbers of the routes going there, in a column
+        // no taller than the name, so crowded names keep their height.
+        const routes=chosenRoutes.size ? l.routes.filter(n=>chosenRoutes.has(n)) : l.routes;
+        const from=inbound(l), he=from?`מ${l.he}`:`אל ${l.he}`, en=l.en?`${from?"from":"to"} ${l.en}`:"", size=12, subsize=10, textH=en?size+subsize+6:size+5;
+        const rows=Math.min(routes.length,Math.max(1,Math.floor(textH/17))), cols=Math.ceil(routes.length/rows);
+        const tw=Math.max(textWidth(he,size,700),textWidth(en,subsize,500))+6;
+        const ww=tw+(cols?2+cols*17:0), hh=Math.max(textH,rows*17);
+        const toEdge=Math.min(Math.abs(ux)>.01?(ww/2+7)/Math.abs(ux):Infinity,Math.abs(uy)>.01?(hh/2+6)/Math.abs(uy):Infinity)+1;
+        const clamp=([sx,sy])=>[Math.min(w-ww/2-6,Math.max(ww/2+6,sx)),Math.min(h-hh/2-6,Math.max(hh/2+6,sy))];
+        // Beyond the arrowhead first, stepping sideways, then beside the arrow, as where it points off
+        // the map. Sideways is the side the arrow leans towards or, when another arrow ends close
+        // by, the side away from it, so each name stays with its own arrow.
+        const beside=Math.abs(uy)*ww/2+Math.abs(ux)*hh/2+8, along=Math.abs(ux)*ww+Math.abs(uy)*hh+4;
+        const dist=a=>Math.hypot(a.mid[0]-arrow.mid[0],a.mid[1]-arrow.mid[1]);
+        const near=exitArrows.filter(a=>a!==arrow&&dist(a)<60).sort((a,b)=>dist(a)-dist(b))[0]?.mid;
+        const lean=(Math.abs(uy)>=Math.abs(ux)?Math.sign(-ux*uy):Math.sign(ux*uy))||1;
+        const side=near?-Math.sign(-uy*(near[0]-arrow.mid[0])+ux*(near[1]-arrow.mid[1]))||lean:lean;
+        const sided=s=>{
+          const tip=arrow.at, {mid}=arrow, ahead=(a,k)=>[tip[0]+ux*(toEdge+a)-uy*k*(hh+3),tip[1]+uy*(toEdge+a)+ux*k*(hh+3)];
+          const b=[mid[0]-uy*s*beside,mid[1]+ux*s*beside], back=k=>[b[0]-ux*k*(hh+8),b[1]-uy*k*(hh+8)];
+          return [ahead(0,s),b,back(1),ahead(0,2*s),ahead(along,s),ahead(along,2*s),ahead(0,3*s),back(2)].map(clamp);
+        };
+        const spots=()=>{
+          const tip=arrow.at, ahead=a=>[tip[0]+ux*(toEdge+a),tip[1]+uy*(toEdge+a)];
+          return [clamp(ahead(0)),...sided(side),clamp(ahead(along)),...sided(-side)];
+        };
+        // A name sits about as near its own arrowhead as any other, so it can't be read as another's.
+        const reach=(t,[sx,sy])=>Math.hypot(Math.max(Math.abs(t[0]-sx)-ww/2,0),Math.max(Math.abs(t[1]-sy)-hh/2,0));
+        const mine=s=>exitArrows.every(a=>a===arrow||reach(a.at,s)>=.85*reach(arrow.at,s));
+        let x,y;
+        // Spots by the arrowhead keep their order of preference; farther ones go nearest first.
+        const far=s=>reach(arrow.at,s)>24;
+        const close=limit=>{
+          // Outside the city too, where the arrow reaches it.
+          const fits=spots().filter(s=>reach(arrow.at,s)<=limit&&mine(s)&&(!arrow.out||arrow.edge||clearOf(s,ww/2,hh/2)))
+            .sort((a,b)=>far(a)-far(b)||(far(a)?reach(arrow.at,a)-reach(arrow.at,b):0));
+          // Clear of the lines if it can be, then anywhere free.
+          return fits.find(s=>!ink(s[0],s[1],ww,hh)&&available(s[0],s[1],ww,hh)) || fits.find(s=>available(s[0],s[1],ww,hh)) || [];
+        };
+        const segSeg=(a,b,c,d)=>{
+          const o=(p,q,r)=>Math.sign((q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]));
+          if(o(a,b,c)!==o(a,b,d)&&o(c,d,a)!==o(c,d,b)) return 0;
+          return Math.min(ptSeg(a,c,d),ptSeg(b,c,d),ptSeg(c,a,b),ptSeg(d,a,b));
+        };
+        const clear=(from,to)=>{
+          // An arrow ending in a bundle may run on out of it, but not on across another line.
+          const n=Math.ceil(Math.hypot(to[0]-from[0],to[1]-from[1])/3);
+          let out=!ink(from[0],from[1],4,4);
+          for(let k=1;k<=n;k++){
+            const inked=ink(from[0]+(to[0]-from[0])*k/n,from[1]+(to[1]-from[1])*k/n,4,4);
+            if(inked&&out) return false;
+            out||=!inked;
+          }
+          return !used.some(b=>segRect(from,to,b)<pad) &&
+            !exitArrows.some(a=>a!==arrow&&a.caps.some(c=>segSeg(from,to,c.a,c.b)<pad+c.r));
+        };
+        // Where arrows crowd, a longer arrow carries its first name clear of the others, as long as
+        // it crosses no other arrow, name or line; failing that the name goes as near as it can,
+        // tied to its arrowhead by a leader. Its other names go round the head as they fit.
+        if(!stretched){
+          for(const len of [base,base+16,base+32,base+56,base+88,base+128]){
+            if(len>base){
+              const from=arrow.tip, to=[tail[0]+ux*len,tail[1]+uy*len];
+              if(to[0]<6||to[1]<6||to[0]>w-6||to[1]>h-6||!clear(from,to)) break;
+              stretch(len);
+            }
+            [x,y]=close(24);
+            if(x!==undefined) break;
+          }
+          if(x===undefined){ stretch(base); [x,y]=close(Infinity); }
+          stretched=true;
+        } else {
+          [x,y]=close(24);
+          if(x===undefined) [x,y]=close(Infinity);
+        }
+        if(x===undefined){
+          // Farther out, nearest first, tied to its arrowhead by a leader: a free spot never nearer
+          // another arrowhead and off the lines if there is one, then any free spot.
+          const ring=[];
+          for(let r=6;r<=320;r+=10) for(let k=0;k<24;k++){
+            const a=k*Math.PI/12, c=Math.cos(a), sn=Math.sin(a);
+            ring.push(clamp([arrow.at[0]+c*(r+ww/2), arrow.at[1]+sn*(r+hh/2)]));
+          }
+          ring.sort((a,b)=>reach(arrow.at,a)-reach(arrow.at,b));
+          const out=s=>!arrow.out||arrow.edge||clearOf(s,ww/2,hh/2);
+          // Outside the city comes before nearness to its own arrow: the leader ties it either way.
+          [x,y]=ring.find(s=>mine(s)&&out(s)&&!ink(s[0],s[1],ww,hh)&&available(s[0],s[1],ww,hh)) ||
+            ring.find(s=>mine(s)&&out(s)&&available(s[0],s[1],ww,hh)) ||
+            ring.find(s=>out(s)&&!ink(s[0],s[1],ww,hh)&&available(s[0],s[1],ww,hh)) ||
+            ring.find(s=>out(s)&&available(s[0],s[1],ww,hh)) ||
+            ring.find(s=>mine(s)&&available(s[0],s[1],ww,hh)) || ring.find(s=>available(s[0],s[1],ww,hh)) || [];
+        }
+        if(x===undefined){
+          // With no free spot, the name goes where it covers least, above all no arrow, weighing
+          // heavily how much nearer it would sit to another arrowhead than to its own.
+          const cover=([sx,sy],b)=>Math.max(0,Math.min(sx+ww/2,b[2])-Math.max(sx-ww/2,b[0]))*
+            Math.max(0,Math.min(sy+hh/2,b[3])-Math.max(sy-hh/2,b[1]));
+          const overlap=s=>used.reduce((sum,b)=>sum+cover(s,b),0)+
+            (onArrow([s[0]-ww/2,s[1]-hh/2,s[0]+ww/2,s[1]+hh/2])?10*ww*hh:0);
+          const astray=s=>Math.max(0,reach(arrow.at,s)-Math.min(...exitArrows.filter(a=>a!==arrow).map(a=>reach(a.at,s))));
+          const cost=s=>overlap(s)+400*astray(s);
+          [x,y]=spots().reduce((best,s)=>cost(s)<cost(best)?s:best);
+          used.push([x-ww/2-3,y-hh/2-2,x+ww/2+3,y+hh/2+2]);
+        }
+        const parts=[];
+        const text=makeSvg("g",{transform:`translate(${x} ${y})`,"text-anchor":"middle",class:"exit-name","data-destination":l.he});
+        // A name not touching its own arrow, or as near another arrow or arrowhead, is tied to its arrowhead.
+        const gap=b=>segRect(b.caps.at(-1).a,b.tip,[x-ww/2,y-hh/2,x+ww/2,y+hh/2]);
+        const anchor=arrow.at, touching=gap(arrow)<=8 && exitArrows.every(a=>a===arrow||gap(a)>1.5*gap(arrow)+4&&reach(a.at,[x,y])>1.5*reach(anchor,[x,y]));
+        if(!touching && reach(anchor,[x,y])>6) parts.push(makeSvg("line",{x1:anchor[0],y1:anchor[1],x2:Math.max(x-ww/2,Math.min(x+ww/2,anchor[0])),
+          y2:Math.max(y-hh/2,Math.min(y+hh/2,anchor[1])),class:"exit-leader"}));
+        // Hebrew reads from the right: the name, then the numbers.
+        const tx=ww/2-tw/2;
+        text.append(makeSvg("text",{x:tx,y:en?-1:size/3,"font-size":size,"font-weight":700,direction:"rtl"},he));
+        if(en) text.append(makeSvg("text",{x:tx,y:subsize+1,"font-size":subsize,"font-weight":500,class:"sub"},en));
+        routes.forEach((n,i)=>{
+          const col=Math.floor(i/rows), row=i%rows, inCol=Math.min(rows,routes.length-col*rows);
+          text.append(svgBullet(n,-ww/2+(cols-col-.5)*17,(row-(inCol-1)/2)*17,7.8,n.length>2?7.4:9,
+            {opacity:hover && n!==hover ? .22 : 1}));
+        });
+        parts.push(text);
+        return parts;
+      }
+    }
+    if (selectedStop) {
+      const [cx,cy]=pagePoint(selectedStop.x,selectedStop.y);
+      const onRoute=nearestServingLine(picked,detail);
+      if(onRoute){
+        const [x,y]=pagePoint(...onRoute);
+        if(Math.hypot(cx-x,cy-y)>6) frag.append(makeSvg("line",{x1:cx,y1:cy,x2:x,y2:y,
+          stroke:"var(--cp-accent)","stroke-width":1.5,"stroke-dasharray":"2 2"}));
+      }
+      frag.append(makeSvg("circle",{cx,cy,r:5,fill:"none",stroke:"var(--cp-accent)","stroke-width":2}));
+      place(selectedStop);
+    }
+    const exitGroups=[], ends=new Map();
+    for(const l of D.labels) if(l.kind==="exit"){ if(!ends.has(l.vertex)) ends.set(l.vertex,[]); ends.get(l.vertex).push(l); }
+    for(const names of [...ends.values()].map(exitArrow).filter(Boolean)) names();
+    // A hovered route's arrows go over all others; otherwise the one carrying the line drawn higher.
+    for(const [g] of exitGroups.sort((a,b)=>a[1]-b[1]||a[2]-b[2])) frag.append(g);
+    for(const l of D.labels.filter(l=>l.kind==="terminus").sort((a,b)=>b.routes.length-a.routes.length)) terminusBadge(l);
+    // At overview scale, geographic labels come first. At street scale, reserve
+    // some map space for route-number bullets before placing minor street names.
+    for(const l of D.labels) if(!["street","junction","exit","terminus","landmark"].includes(l.kind)) place(l);
+    const shownFamilies=new Set(), overviewKey=!selection && s<.135;
+    // At overview one bullet stands for each family: its first full-service route, if it has one.
+    const numbers=selection ? selectedNumbers : overviewKey ?
+      [...D.numbers].sort((a,b)=>limitedRoute(a)-limitedRoute(b)) : D.numbers;
+    for (const n of numbers) {
+      if(overviewKey && shownFamilies.has(D.family[n])) continue;
+      const line=chosenDirection(n) || D.lines[n][0];
+      if (!line) continue;
+      const probes=[...arrows(line)].sort((a,b)=>Math.abs(a[0]-camera.x)+Math.abs(a[1]-camera.y)-Math.abs(b[0]-camera.x)-Math.abs(b[1]-camera.y));
+      for (const [x,y] of probes) {
+        const [sx,sy]=pagePoint(x,y), radius=selectedNumbers.length?10:8.5;
+        const padding=overviewKey?18:4;
+        if(!available(sx,sy,radius*2+padding,radius*2+padding)) continue;
+        frag.append(svgBullet(n,sx,sy,radius,10,{opacity:hover && n!==hover ? .22 : 1}));shownFamilies.add(D.family[n]);break;
+      }
+    }
+    for(const l of D.labels) if(l.kind==="landmark") landmark(l);
+    if(detail) for(const l of D.labels) if(l.kind==="street" || l.kind==="junction") place(l);
+    $("annotations").replaceChildren(frag);
+  }
+  function draw() {
+    frame=0;
+    const {s,w,h,x,y}=camera;
+    // Street detail starts at a fixed zoom, but never at the fitted view, which is always the overview.
+    const detail=s>=Math.max(.28,camera.fit*1.3);
+    svg.classList.toggle("street-level",detail);
+    svg.setAttribute("viewBox",`0 0 ${w} ${h}`);
+    $("world").setAttribute("transform",`translate(${w/2-x*s} ${h/2-y*s}) scale(${s})`);
+    svg.style.setProperty("--key-r",`${Math.max(5,1.35/s)}px`);
+    svg.style.setProperty("--hit-r",`${Math.max(8,3/s)}px`);
+    $("viewlevel").textContent=(trueScale?"Actual geography · ":"")+(detail?"Street detail · individual routes":"Overview · corridor families");
+    const meters=[10,20,50,100,200,500,1000,2000].filter(v=>v*s<=82).pop() || 10;
+    $("scale").firstElementChild.style.width=`${meters*s}px`;
+    $("scale").firstElementChild.hidden=!trueScale;
+    $("scale").lastElementChild.textContent=trueScale?`≈ ${meters>=1000?meters/1000+" km":meters+" m"}`:"לא לפי קנה מידה · Not to scale";
+    annotations(detail);
+  }
+  new ResizeObserver(()=>{
+    const {width:w,height:h}=svg.getBoundingClientRect();
+    if(!w||!h) return;
+    const oldFit=camera.fit;
+    camera.w=w; camera.h=h; camera.fit=fitScale();
+    camera.s=oldFit ? camera.s/oldFit*camera.fit : camera.fit;
+    if(!oldFit){camera.x=(extent.x0+extent.x1)/2;camera.y=(extent.y0+extent.y1)/2;}
+    schedule();
+  }).observe(svg);
+  function pointer(e) {const r=svg.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];}
+  // Hovering a line names the street under the pointer and the routes on that colour's line there.
+  const tip=create("div"); tip.id="tip"; tip.hidden=true; tip.setAttribute("role","tooltip"); $("map-panel").append(tip);
+  for(const p of allPaths){const t=p.querySelector("title"); if(t){p.setAttribute("aria-label",t.textContent);t.remove();}}
+  function lineTip(e,p){
+    const el=e.target.closest?.("#overview path[data-trip],#detail path[data-trip]"), t=el&&tripById.get(el.dataset.trip);
+    if(!t){tip.hidden=true;return;}
+    const [wx,wy]=mapPoint(...p);
+    let best=Infinity,edge=-1,seg=-1;
+    for(const [i] of t.steps){
+      const pts=network[i].at||[];
+      for(let k=1;k<pts.length;k++){
+        const [a,b]=pts[k-1],[c,d]=pts[k],dx=c-a,dy=d-b;
+        const u=Math.max(0,Math.min(1,((wx-a)*dx+(wy-b)*dy)/(dx*dx+dy*dy||1)));
+        const dist=Math.hypot(wx-a-u*dx,wy-b-u*dy);
+        if(dist<best){best=dist;edge=i;seg=k-1;}
+      }
+    }
+    const street=edge>=0 && D.streets?.names[network[edge].streets[seg]];
+    const routes=D.numbers.filter(n=>trips.some(o=>o.route===n&&o.group===t.group&&o.steps.some(([i])=>i===edge)));
+    tip.replaceChildren();
+    if(street){
+      const name=create("strong",street[0]); name.dir="rtl"; tip.append(name);
+      if(street[1]&&street[1]!==street[0]) tip.append(create("small",street[1]));
+    }
+    const chips=create("div",undefined,"chips");
+    for(const n of routes.length?routes:[t.route]){
+      const b=create("span",n,"bullet f"+D.family[n]+(limitedRoute(n)?" limited":"")); b.style.setProperty("--ink",inks[D.family[n]]);
+      chips.append(b);
+    }
+    tip.append(chips); tip.hidden=false;
+    const {width:w,height:h}=svg.getBoundingClientRect(), tw=tip.offsetWidth, th=tip.offsetHeight;
+    tip.style.left=`${p[0]+14+tw>w?p[0]-14-tw:p[0]+14}px`; tip.style.top=`${p[1]+16+th>h?p[1]-12-th:p[1]+16}px`;
+  }
+  svg.addEventListener("wheel",e=>{e.preventDefault();tip.hidden=true;zoom(Math.exp(-Math.max(-180,Math.min(180,e.deltaY*.9))*.003),...pointer(e));},{passive:false});
+  const pointers=new Map();let moved=false,start=null,target=null;
+  svg.onpointerdown=e=>{
+    if(e.button!==0)return;
+    tip.hidden=true;
+    const p=pointer(e);pointers.set(e.pointerId,p);
+    if(pointers.size===1){start=p;target=e.target.closest("[data-stop],[data-route],[data-destination]");moved=false;}
+    else moved=true;
+    svg.setPointerCapture(e.pointerId);
+  };
+  svg.onpointermove=e=>{
+    const p=pointer(e);
+    if(!pointers.has(e.pointerId)){
+      if(e.pointerType==="mouse") lineTip(e,p);
+      if(e.pointerType==="mouse" && !selection) {
+        const n=e.target.closest("[data-route]")?.dataset.route || null;
+        if(n!==hover){hover=n;emphasize();}
+      }
+      return;
+    }
+    const before=[...pointers.values()], prev=pointers.get(e.pointerId);pointers.set(e.pointerId,p);
+    if(pointers.size===2){
+      const [a,b]=[...pointers.values()], [u,v]=before;
+      const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+      const cx=(u[0]+v[0])/2, cy=(u[1]+v[1])/2;
+      zoom(dist(a,b)/Math.max(1,dist(u,v)),cx,cy);
+      camera.x-=(a[0]/2+b[0]/2-cx)/camera.s;camera.y-=(a[1]/2+b[1]/2-cy)/camera.s;
+    }else if(pointers.size===1){
+      if(Math.hypot(p[0]-start[0],p[1]-start[1])>3)moved=true;
+      if(moved){camera.x-=(p[0]-prev[0])/camera.s;camera.y-=(p[1]-prev[1])/camera.s;}
+    }
+    if(moved){svg.classList.add("dragging");panLimit();schedule();}
+  };
+  svg.onpointerleave=()=>{tip.hidden=true;if(hover){hover=null;emphasize();}};
+  svg.onpointerup=e=>{
+    if(!pointers.has(e.pointerId))return;
+    pointers.delete(e.pointerId);
+    if(!pointers.size){
+      svg.classList.remove("dragging");
+      if(!moved && target) {
+        if(target.dataset.stop)stopAt(target.dataset.stop,false,true);
+        else if(target.dataset.destination)choose({destination:target.dataset.destination});
+        else pickRoute(target.dataset.route,e);
+        if(matchMedia("(max-width:700px)").matches)setDrawer(true);
+        $("info").scrollIntoView({block:"nearest"});
+      }
+    }
+  };
+  svg.onpointercancel=e=>{pointers.delete(e.pointerId);moved=true;svg.classList.remove("dragging");};
+  svg.onkeydown=e=>{
+    if(e.key==="+" || e.key==="=")zoom(1.65);
+    else if(e.key==="-")zoom(1/1.65);
+    else if(e.key==="Home")fit();
+    else if(e.key==="Escape")choose(null);
+    else if(e.key.startsWith("Arrow")){
+      camera.x+=({"ArrowRight":1,"ArrowLeft":-1}[e.key]||0)*80/camera.s;
+      camera.y+=({"ArrowDown":1,"ArrowUp":-1}[e.key]||0)*80/camera.s;panLimit();schedule();
+    }else return;
+    e.preventDefault();
+  };
+  // The query keeps the selection after the city and style, so a reload or a shared link shows it.
+  const kept=new URLSearchParams(location.search), routes=kept.getAll("route").filter(n=>D.lines[n]);
+  hideOthers=kept.get("hide")==="1";
+  if(routes.length) choose({routes,trips:Object.fromEntries(kept.getAll("trip").flatMap(id=>
+    routes.filter(n=>D.lines[n].some(d=>d.id===id)).map(n=>[n,id])))});
+  else if(D.stops[kept.get("stop")]) stopAt(kept.get("stop"),false,true);
+  else if(D.destinations[kept.get("destination")]) choose({destination:kept.get("destination")});
+}
+
+"use strict";
+// One page for every map. Its query names the city and style, as in ?city=karmiel&style=chicago,
+// then the selection (see map.js); the page loads that map's data file, by script tag so it works
+// from the file system, and draws it.
+(() => {
+  const $=id=>document.getElementById(id), config=JSON.parse($("atlas-config").textContent);
+  const query=new URLSearchParams(location.search);
+  const pick=(list,key,fallback)=>list.find(x=>x.slug===query.get(key)) || list.find(x=>x.slug===fallback);
+  const city=pick(config.cities,"city",config.city), style=pick(config.styles,"style",config.style);
+  for(const [id,list,chosen] of [["city",config.cities,city],["style",config.styles,style]])
+    for(const x of list) $(id).append(new Option(`${x.he} · ${x.en}`,x.slug,x===chosen,x===chosen));
+  const go=q=>{q.set("city",$("city").value);q.set("style",$("style").value);location.search="?"+q;};
+  // Another city starts afresh; another style of the same city keeps the selection.
+  $("city").onchange=()=>go(new URLSearchParams());
+  $("style").onchange=()=>go(new URLSearchParams(location.search));
+  document.title=`${city.he} · ${city.en} bus atlas`;
+  $("mark").textContent=city.he[0]; $("city-he").textContent=city.he; $("city-en").textContent=city.en;
+  const data=document.createElement("script");
+  data.src=config.maps[city.slug][style.slug];
+  data.onload=()=>{
+    const page=window.atlasPage;
+    document.head.append(Object.assign(document.createElement("style"),{textContent:page.css}));
+    $("map-panel").insertAdjacentHTML("afterbegin",page.svg);
+    startAtlas(page.data);
+  };
+  data.onerror=()=>{
+    const note=Object.assign(document.createElement("p"),{className:"missing"});
+    note.append(`מפה זו עוד לא נבנתה · This map has not been built yet: `,
+      Object.assign(document.createElement("code"),{textContent:`uv run python -m scripts.render_map --city ${city.slug} --style ${style.slug}`}));
+    $("map-panel").prepend(note);
+  };
+  document.head.append(data);
+})();
+</script>
+</body>
+</html>

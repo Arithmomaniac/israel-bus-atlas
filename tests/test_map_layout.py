@@ -1,8 +1,9 @@
 import unittest
+from collections import Counter
 
 import numpy as np
 
-from scripts.map_layout import line_graph, merge_close_junctions
+from scripts.map_layout import join_ends, line_graph, merge_close_junctions
 
 
 class MapLayoutTests(unittest.TestCase):
@@ -33,12 +34,16 @@ class MapLayoutTests(unittest.TestCase):
         self.assertLess(side(("B", "t"), 1)[0], side(("C", "t"), 0)[0])
 
     def test_lines_leaving_the_city_take_the_side_of_their_way_on(self):
-        # Both lines end together; A goes on south and B north, so A's lane is the southern one.
+        # Both lines end together in the city; A goes on south and B north, so A's lane is the
+        # southern one. B came in from the north-west, by a road stored running outwards.
         trunk = [(0, 0), (100, 0), (200, 0)]
-        paths = {("A", "t"): trunk, ("B", "t"): trunk}
-        exits = {("A", "t"): (None, ("South", 90.)), ("B", "t"): (None, ("North", -90.))}
-        edges, _ = line_graph(paths, {"A": 0, "B": 1}, exits=exits)
-        (verts, order), = edges
+        paths = {("A", "t"): trunk, ("B", "t"): trunk, ("A", "t", "to"): [(200, 0), (200, 100)],
+                 ("B", "t", "to"): [(200, 0), (200, -100)], ("B", "t", "from"): [(0, 0), (-70, -70)]}
+        chains = [[(("A", "t"), False), (("A", "t", "to"), False)],
+                  [(("B", "t", "from"), True), (("B", "t"), False), (("B", "t", "to"), False)]]
+        edges, trips = line_graph(paths, {"A": 0, "B": 1}, chains=chains)
+        [(e, _)] = trips["A", "t"]
+        verts, order = edges[e]
         (x0, y0), (x1, y1) = verts[:2]
         south = np.sign(x1-x0)*(order.index(0)-order.index(1))
         self.assertGreater(south, 0)
@@ -62,3 +67,23 @@ class MapLayoutTests(unittest.TestCase):
         x = np.asarray(merged["A", "t"])[:, 0]
         self.assertGreater(np.ptp(x), 250)
         self.assertLess(len(merged["A", "t"]), len(street))
+
+    def test_line_ends_at_one_terminus_meet_at_one_node(self):
+        # Arrivals end 7 m from where another route leaves the same stop, as at Harish's Ma'of.
+        # A route boarding at a platform beside the arrivals' street runs on to it. A route turning
+        # at its own terminal near a line serving no stop there stays apart, as Beit Shemesh's 8.
+        paths = {("A", "in"): [(0, 0), (100, 0), (150, 0), (200, 0)], ("B", "out"): [(207, 0), (207, 150)],
+                 ("C", "out"): [(100, 30), (100, 200)], ("E", "loop"): [(150, -35), (150, -200)]}
+        stops = {("A", "in"): [(0, 5), (100, 5), (203, 5)], ("B", "out"): [(203, 5), (207, 150)],
+                 ("C", "out"): [(100, 25), (100, 200)], ("E", "loop"): [(150, -60), (150, -200)]}
+        ends = {(("A", "in"), -1): (203, 5), (("B", "out"), 0): (203, 5), (("C", "out"), 0): (100, 25),
+                (("E", "loop"), 0): (150, -60)}
+        joined = join_ends(paths, ends, stops)
+        self.assertEqual(joined["A", "in"][-1], (203.5, 0.))
+        self.assertEqual(joined["B", "out"][0], (203.5, 0.))
+        self.assertEqual(joined["C", "out"][:2], [(100., 0.), (100., 30.)])
+        self.assertEqual(joined["E", "loop"], [(150., -35.), (150., -200.)])
+        edges, _ = line_graph(joined, {"A": 0, "B": 1, "C": 2, "E": 3})
+        meets = Counter(v for verts, _ in edges for v in (verts[0], verts[-1]))
+        self.assertEqual(meets[203.5, 0.], 2)
+        self.assertEqual(meets[100., 0.], 3)

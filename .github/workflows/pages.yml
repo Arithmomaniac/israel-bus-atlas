@@ -1,0 +1,69 @@
+name: Deploy bus atlas
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: uv sync --locked --python 3.12
+      - run: uv run --locked python -m unittest discover -s tests
+      - run: node --test tests/test_network.cjs
+      - name: Check published snapshot
+        run: |
+          uv run --locked python - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from scripts.render_map import write_page
+
+          site = Path("output")
+          text = (site / "index.html").read_text(encoding="utf-8")
+          with TemporaryDirectory() as temporary:
+              write_page(temporary)
+              assert text == (Path(temporary) / "index.html").read_text(encoding="utf-8"), "Rebuild index.html from current sources"
+          config = json.loads(re.search(r'<script[^>]+id="atlas-config"[^>]*>(.*?)</script>', text, re.S)[1])
+          for city in config["cities"]:
+              for style in config["styles"]:
+                  path = site / config["maps"][city["slug"]][style["slug"]]
+                  payload = path.read_text(encoding="utf-8")
+                  assert payload.startswith("window.atlasPage="), path
+                  page = json.loads(payload.removeprefix("window.atlasPage=").rstrip().removesuffix(";"))
+                  assert page["svg"] and page["css"] and page["data"], path
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: output
+
+  deploy:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -199,7 +199,62 @@ def merge_close_junctions(paths, ranks, reach):
     return paths
 
 
-def line_graph(paths, ranks, reach=0, exits=None):
+def join_ends(paths, ends, stops, reach=40., near=50.):
+    """Line ends at one place meet at one point.
+
+    Lines that end a few metres apart, such as the arrivals and departures of a terminus, would
+    otherwise be separate lines to the layout, which keeps separate lines apart and so pulls the
+    terminus into loose ends. ``ends`` maps each end that may join, ``(key, 0)`` for a path's start
+    or ``(key, -1)`` for its end, to the position of its stop; ``stops`` maps each key to the
+    positions of the stops its trip serves. Ends within ``reach`` of each other whose stops are
+    within ``near`` meet at their mean. An end then within ``reach`` of another line serving a
+    stop within ``near`` of its own, as at a terminal with separate set-down and pick-up
+    platforms, runs on to that line's nearest vertex. Returns new paths.
+    """
+    paths = {k: [tuple(map(float, p)) for p in v] for k, v in paths.items()}
+    items = list(ends.items())
+    parent = list(range(len(items)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def gap(p, q):
+        return float(np.hypot(p[0]-q[0], p[1]-q[1]))
+
+    for a, ((ka, ia), sa) in enumerate(items):
+        for b in range(a+1, len(items)):
+            (kb, ib), sb = items[b]
+            if gap(paths[ka][ia], paths[kb][ib]) < reach and gap(sa, sb) < near:
+                parent[find(a)] = find(b)
+    clusters = defaultdict(list)
+    for i, item in enumerate(items):
+        clusters[find(i)].append(item)
+    for members in clusters.values():
+        if len(members) > 1:
+            centre = tuple(np.round(np.mean([paths[k][i] for (k, i), _ in members], axis=0), 2))
+            for (k, i), _ in members:
+                paths[k][i] = centre
+        (k0, i0), s0 = members[0]
+        here, own = paths[k0][i0], {k for (k, _), _ in members}
+        best = None
+        for k, points in paths.items():
+            if k in own or not np.any(np.hypot(*(np.asarray(stops[k], dtype=float)-s0).T) < near):
+                continue
+            V = np.asarray(points)
+            d = np.hypot(*(V-here).T)
+            j = int(d.argmin())
+            if d[j] < reach and (best is None or d[j] < best[0]):
+                best = (d[j], tuple(V[j]))
+        if best and best[0] > .01:
+            for (k, i), _ in members:
+                paths[k] = paths[k]+[best[1]] if i == -1 else [best[1]]+paths[k]
+    return paths
+
+
+def line_graph(paths, ranks, reach=0, chains=()):
     """Shared edges of the bus network, each with one lane order, and each trip's edge walk.
 
     Spans used by the same groups form one edge, ordered left to right along the edge's
@@ -209,9 +264,10 @@ def line_graph(paths, ranks, reach=0, exits=None):
     minimization). A single left/right side per street cannot do this: at a T where lines
     go straight, left and right, any consistent orientation forces one pair to swap.
     Junctions closer than ``reach`` are first merged (see ``merge_close_junctions``).
-    ``exits`` maps a path key to where it goes on beyond its start and its end, each ``None`` or
-    ``(place, heading in degrees)``: its arrow there is one more way out of that junction, shared
-    by every line going on to that place.
+    ``chains`` lists paths one bus runs in turn, each a sequence of ``(key, reversed)``, such as
+    the road it comes in by, reversed as it is stored running outwards, its city section and the
+    road it leaves by: crossings are counted along the whole chain, so a line takes the side of
+    its bundle its way on leaves by.
 
     Returns ``(edges, trips)``: ``edges`` is a list of ``(vertices, groups)`` and ``trips``
     maps each path key to its ``(edge index, +1 or -1)`` traversals in travel order.
@@ -234,26 +290,15 @@ def line_graph(paths, ranks, reach=0, exits=None):
     for e, (verts, _) in enumerate(edges):
         arcs[verts[0]].append((heading(verts), (e, 0)))
         arcs[verts[-1]].append((heading(verts[::-1]), (e, 1)))
-    # An exit is a virtual edge end, numbered below zero, with one lane for all its groups.
-    ways = defaultdict(list)
-    for key, beyond in (exits or {}).items():
-        walk = walks[key]
-        for (span, g), going, first in zip((walk[0], walk[-1]), beyond, (True, False)):
-            if going is not None:
-                e, d = along[span]
-                ways[span[0 if (g == 1) == first else 1], going[0]].append(
-                    (ranks[key[0]], (e, int((g*d == 1) != first)), np.radians(going[1])))
-    exit_chords = []
-    for k, ((node, _), members) in enumerate(sorted(ways.items())):
-        stub = (-1-k, 0)
-        arcs[node].append((np.arctan2(sum(np.sin(m[2]) for m in members), sum(np.cos(m[2]) for m in members)), stub))
-        exit_chords += [(node, group, tuple(sorted((end, stub)))) for group, end, _ in members]
     arc = {v: {end: i for i, (_, end) in enumerate(sorted(items))} for v, items in arcs.items()}
     chords = defaultdict(lambda: defaultdict(set))
-    for node, group, chord in exit_chords:
-        chords[node][group].add(chord)
-    for key, walk in walks.items():
-        group = ranks[key[0]]
+    chained = {key for chain in chains for key, _ in chain}
+    runs = [(key[0], walk) for key, walk in walks.items() if key not in chained]
+    runs += [(chain[0][0][0], [step for key, back in chain for step in
+                               ([(span, -g) for span, g in reversed(walks[key])] if back else walks[key])])
+             for chain in chains]
+    for number, walk in runs:
+        group = ranks[number]
         for (s1, g1), (s2, g2) in zip(walk, walk[1:]):
             (e1, d1), (e2, d2) = along[s1], along[s2]
             node = s1[1] if g1 == 1 else s1[0]
@@ -268,8 +313,6 @@ def line_graph(paths, ranks, reach=0, exits=None):
 
     def position(node, end, group, trial):
         e, side = end
-        if e < 0:
-            return arc[node][end], 0
         i, k = (trial[group], 2) if e == trial[None] else (index[e][group], len(order[e]))
         return arc[node][end], (i if side == 0 else k-1-i)
 
