@@ -1,6 +1,22 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {roundTrack, trackLength, drawTrip} = require("../scripts/atlas/network.js");
+const {terminusPosition} = require("../scripts/atlas/map.js");
+
+test("a crowded terminus remains visible outside its eight neighbouring positions", () => {
+  const anchor=[300,250], size=[120,50], viewport=[600,500];
+  const blocked=(x,y)=>Math.abs(x-anchor[0])<150 && Math.abs(y-anchor[1])<100 ? 1 : 0;
+  const [x,y]=terminusPosition(anchor,size,viewport,()=>0,blocked);
+  assert.equal(blocked(x,y),0);
+  assert.ok(x>=size[0]/2 && x<=viewport[0]-size[0]/2);
+  assert.ok(y>=size[1]/2 && y<=viewport[1]-size[1]/2);
+});
+
+test("a terminus uses the least obstructed position even when no free position exists", () => {
+  const [x,y]=terminusPosition([150,100],[100,40],[300,200],()=>0,(x,y)=>x<100 ? 1 : 2);
+  assert.ok(x<100);
+  assert.ok(y>=20 && y<=180);
+});
 
 // Two families share an L-shaped street of two edges that meet at a junction.
 const spec = {pitch: 6.5, stroke: 4.8, tolerance: 1, radius: 70};

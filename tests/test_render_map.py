@@ -20,6 +20,17 @@ class StopLineTests(unittest.TestCase):
 
 
 class RoadOutTests(unittest.TestCase):
+    def test_a_road_follows_the_highway_past_two_km_before_leaving_the_city(self):
+        shape = LineString([(0, 0), (0, 5000), (-3000, 5000)])
+        city = cKDTree([(100, y) for y in range(0, 5001, 5)])
+        road, cut = leave(outward(shape, 0, True), lambda q: city.query(q)[0], 1000)
+        self.assertTrue(cut)
+        self.assertGreater(LineString(road).length, 5000)
+        np.testing.assert_allclose(road, [(0, 0), (0, 5000), (-900, 5000)], atol=.01)
+        back, _ = leave(outward(LineString(list(shape.coords)[::-1]), shape.length, False),
+                        lambda q: city.query(q)[0], 1000)
+        np.testing.assert_allclose(back, road)
+
     def test_a_road_out_runs_outwards_from_either_end_of_the_city_section(self):
         shape = LineString([(0, 0), (1000, 0), (1000, 3000)])
         out = outward(shape, 1000, True, 2000)

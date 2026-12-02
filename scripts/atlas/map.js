@@ -1,4 +1,23 @@
 "use strict";
+
+function terminusPosition([px,py],[bw,bh],[w,h],ink,overlap) {
+  const clamp=([x,y])=>[Math.min(w-bw/2-5,Math.max(bw/2+5,x)),Math.min(h-bh/2-5,Math.max(bh/2+5,y))];
+  const near=[[0,-bh/2-10],[0,bh/2+10],[bw/2+10,0],[-bw/2-10,0],
+    [bw/2+10,-bh/2-10],[-bw/2-10,-bh/2-10],[bw/2+10,bh/2+10],[-bw/2-10,bh/2+10]]
+    .map(([dx,dy])=>clamp([px+dx,py+dy]));
+  const score=points=>points.map(([x,y],k)=>({p:[x,y],cover:overlap(x,y),ink:ink(x,y),k}));
+  const local=score(near).sort((a,b)=>a.cover-b.cover||a.ink-b.ink||a.k-b.k);
+  if(!local[0].cover) return local[0].p;
+  // Crowded termini move farther away, with a leader, rather than disappearing at Fit.
+  const far=[];
+  for(let y=bh/2+5;y<=h-bh/2-5;y+=18)
+    for(let x=bw/2+5;x<=w-bw/2-5;x+=18) far.push([x,y]);
+  const cost=a=>Math.hypot(a.p[0]-px,a.p[1]-py)+a.ink*2;
+  return [...local,...score(far)].sort((a,b)=>a.cover-b.cover||cost(a)-cost(b))[0].p;
+}
+
+if(typeof module!=="undefined" && module.exports) module.exports={terminusPosition};
+
 // Draws one map from its data, ``D``: called by loader.js once the map's data file has loaded.
 function startAtlas(D) {
   const $ = id => document.getElementById(id);
@@ -263,15 +282,11 @@ function startAtlas(D) {
       const p=D.stops[g.dataset.stop];g.setAttribute("transform",`translate(${p.x} ${p.y})`);
     }
     const stops=Object.values(D.stops), xs=stops.map(p=>p.x), ys=stops.map(p=>p.y), wasFit=camera.s===camera.fit;
-    // The whole map leaves room for each road out to end clear of the city, with its name: where
-    // the layout draws its end among the city's lines, its arrow runs on until clear.
+    // Fit includes the whole road, including bends outside the city's stop bounds.
     for(const l of D.labels) if(l.kind==="exit"){
       const ends=l.trips.map(([id,end])=>tripById.get(id)?.layers[1].out?.[end]).filter(P=>P?.length>1);
       if(!ends.length) continue;
-      const P=ends[0], E=P.at(-1), B=P[Math.max(0,P.length-6)], n=Math.hypot(E[0]-B[0],E[1]-B[1])||1;
-      const ux=(E[0]-B[0])/n, uy=(E[1]-B[1])/n;
-      let d=0; while(d<5000 && inCity(E[0]+ux*d,E[1]+uy*d)) d+=CITY.cell;
-      xs.push(E[0]+ux*(d+300)); ys.push(E[1]+uy*(d+300));
+      for(const P of ends) for(const [x,y] of P){xs.push(x);ys.push(y);}
     }
     Object.assign(extent,{x0:Math.min(...xs)-350,y0:Math.min(...ys)-350,x1:Math.max(...xs)+350,y1:Math.max(...ys)+350});
     if(camera.w){camera.fit=fitScale();if(wasFit) fit(); else if(camera.s<camera.fit) camera.s=camera.fit;}
@@ -637,28 +652,28 @@ function startAtlas(D) {
       if(px<-80||py<-80||px>w+80||py>h+80) return;
       const english=l.en||"", tw=Math.max(textWidth(l.he,12,700),textWidth(english,10,600))+12, th=english?28:18;
       const per=Math.min(routes.length,Math.max(4,Math.ceil(Math.sqrt(2*routes.length)))), rows=Math.ceil(routes.length/per);
-      const bw=Math.max(tw,per*17), bh=th+3+rows*17, gap=10;
-      const opts=[[0,-bh/2-gap],[0,bh/2+gap],[bw/2+gap,0],[-bw/2-gap,0],
-        [bw/2+gap,-bh/2-gap],[-bw/2-gap,-bh/2-gap],[bw/2+gap,bh/2+gap],[-bw/2-gap,bh/2+gap]]
-        .map(([dx,dy])=>[Math.min(w-bw/2-5,Math.max(bw/2+5,px+dx)),Math.min(h-bh/2-5,Math.max(bh/2+5,py+dy))])
-        .map(([x,y],k)=>[ink(x,y,bw,bh),k,x,y]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-      for(const [,,x,y] of opts) {
-        if(!available(x,y,bw,bh)) continue;
-        const top=-bh/2, g=makeSvg("g",{transform:`translate(${x} ${y})`,"data-kind":"terminus"});
-        const name=makeSvg("g",{"data-stop":l.stop,class:"terminus-name"});
-        name.append(makeSvg("rect",{x:-tw/2,y:top,width:tw,height:th,rx:5}),
-          makeSvg("text",{y:top+13,"font-size":12,"font-weight":700,direction:"rtl","text-anchor":"middle"},l.he));
-        if(english) name.append(makeSvg("text",{y:top+24.5,"font-size":10,"font-weight":600,"text-anchor":"middle",class:"sub"},english));
-        g.append(name);
-        routes.forEach((n,i)=>{
-          const row=Math.floor(i/per), inRow=Math.min(per,routes.length-row*per);
-          const cx=(i%per-(inRow-1)/2)*17, cy=top+th+3+row*17+8.5;
-          g.append(svgBullet(n,cx,cy,7.8,n.length>2?7.4:9));
-        });
-        const ex=Math.max(x-bw/2,Math.min(x+bw/2,px)), ey=Math.max(y-bh/2,Math.min(y+bh/2,py));
-        frag.append(makeSvg("line",{x1:px,y1:py,x2:ex,y2:ey,class:"terminus-leader"}),g);
-        badges.push([l.he,px,py]);return;
-      }
+      const bw=Math.max(tw,per*17), bh=th+3+rows*17;
+      const overlap=(x,y)=>{
+        const r=[x-bw/2-3,y-bh/2-2,x+bw/2+3,y+bh/2+2];
+        return used.reduce((sum,b)=>sum+Math.max(0,Math.min(r[2],b[2])-Math.max(r[0],b[0]))*
+          Math.max(0,Math.min(r[3],b[3])-Math.max(r[1],b[1])),0)+(onArrow(r)?bw*bh:0);
+      };
+      const [x,y]=terminusPosition([px,py],[bw,bh],[w,h],(x,y)=>ink(x,y,bw,bh),overlap);
+      used.push([x-bw/2-3,y-bh/2-2,x+bw/2+3,y+bh/2+2]);
+      const top=-bh/2, g=makeSvg("g",{transform:`translate(${x} ${y})`,"data-kind":"terminus"});
+      const name=makeSvg("g",{"data-stop":l.stop,class:"terminus-name"});
+      name.append(makeSvg("rect",{x:-tw/2,y:top,width:tw,height:th,rx:5}),
+        makeSvg("text",{y:top+13,"font-size":12,"font-weight":700,direction:"rtl","text-anchor":"middle"},l.he));
+      if(english) name.append(makeSvg("text",{y:top+24.5,"font-size":10,"font-weight":600,"text-anchor":"middle",class:"sub"},english));
+      g.append(name);
+      routes.forEach((n,i)=>{
+        const row=Math.floor(i/per), inRow=Math.min(per,routes.length-row*per);
+        const cx=(i%per-(inRow-1)/2)*17, cy=top+th+3+row*17+8.5;
+        g.append(svgBullet(n,cx,cy,7.8,n.length>2?7.4:9));
+      });
+      const ex=Math.max(x-bw/2,Math.min(x+bw/2,px)), ey=Math.max(y-bh/2,Math.min(y+bh/2,py));
+      frag.append(makeSvg("line",{x1:px,y1:py,x2:ex,y2:ey,class:"terminus-leader"}),g);
+      badges.push([l.he,px,py]);
     }
     // Landmarks a rider finds the way by, drawn as small symbols, as on the official city maps.
     function landmark(l) {
@@ -780,9 +795,6 @@ function startAtlas(D) {
         const xs=arrow.caps.flatMap(c=>[c.a[0]-c.r,c.b[0]-c.r,c.a[0]+c.r,c.b[0]+c.r]), ys=arrow.caps.flatMap(c=>[c.a[1]-c.r,c.b[1]-c.r,c.a[1]+c.r,c.b[1]+c.r]);
         arrow.bounds=[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
       };
-      // An arrow ends outside the city: where the layout draws the road's end among the city's
-      // lines, the arrow runs on straight, over them, until its head is clear, beyond the edge of
-      // the view if it must be.
       const clearOf=([sx,sy],rx,ry=rx)=>{
         const [wx,wy]=mapPoint(sx,sy), step=Math.max(2,Math.min(10,(city?.c||50)*s/2));
         for(let dx=-rx;dx<=rx+.01;dx+=Math.min(step,rx||step)) for(let dy=-ry;dy<=ry+.01;dy+=Math.min(step,ry||step))
@@ -790,9 +802,6 @@ function startAtlas(D) {
         return true;
       };
       arrow.out=clearOf([tail[0]+ux*base,tail[1]+uy*base],wing+4);
-      const step=Math.max(6,city?city.c*s/3:6);
-      for(let len=base+step;!arrow.out&&len<8*Math.hypot(w,h);len+=step)
-        if(clearOf([tail[0]+ux*len,tail[1]+uy*len],wing+4)){base=len;arrow.out=true;}
       stretch(base); exitArrows.push(arrow);
       const g=makeSvg("g",{"data-kind":"exit","data-destination":shown.map(l=>l.he).join("|")});
       let stretched=false;
