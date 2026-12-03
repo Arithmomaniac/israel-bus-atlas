@@ -45,12 +45,13 @@ function startAtlas(D) {
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const fitScale = () => Math.min(camera.w/(extent.x1-extent.x0), camera.h/(extent.y1-extent.y0))*.95;
+  const maxScale = () => Math.max(2.5, camera.fit*20);
   const fit = () => {
     camera.x = (extent.x0+extent.x1)/2; camera.y = (extent.y0+extent.y1)/2; camera.s = camera.fit; schedule();
   };
   function zoom(factor, px=camera.w/2, py=camera.h/2) {
     const [x,y] = mapPoint(px,py);
-    camera.s = Math.max(camera.fit, Math.min(Math.max(2.5,camera.fit*20), camera.s*factor));
+    camera.s = Math.max(camera.fit, Math.min(maxScale(), camera.s*factor));
     camera.x = x-(px-camera.w/2)/camera.s; camera.y = y-(py-camera.h/2)/camera.s;
     if (camera.s === camera.fit) fit(); else {panLimit(); schedule();}
   }
@@ -65,7 +66,9 @@ function startAtlas(D) {
   }
   const allPaths = [...svg.querySelectorAll("path[data-route]")];
   const allStops = [...$("stops").children];
-  const layout=D.layout;
+  // The styles of one city share their network and differ in how it is drawn, so `restyle` swaps
+  // what follows from the layout and redraws in place: see `bindLayout`.
+  let layout=D.layout, levels, rawPegs, rawVertices, stopIndex, trueScale, strength;
   const decode=(text,Type)=>new Type(Uint8Array.from(atob(text),c=>c.charCodeAt(0)).buffer);
   function unpack({nx,ny,step,offsets}) {
     const values=decode(offsets,Int16Array);
@@ -81,47 +84,53 @@ function startAtlas(D) {
   // The network is laid out at evenly spaced straightening strengths; the slider blends the
   // two nearest. A located point is its raw position followed by its position at each level:
   // bus lines and stops use their solved positions, every other layer a field fitted to them.
-  const levels=layout.levels.map(l=>({vertices:decode(l.vertices,Int16Array),stops:decode(l.stops,Int16Array),
-    field:unpack(l.field),pegs:l.pegs&&decode(l.pegs,Int16Array)}));
+  const loadLevels=next=>{
+    layout=next;
+    levels=layout.levels.map(l=>({vertices:decode(l.vertices,Int16Array),stops:decode(l.stops,Int16Array),
+      field:unpack(l.field),pegs:l.pegs&&decode(l.pegs,Int16Array)}));
+    rawPegs=layout.pegs?decode(layout.pegs,Int32Array):null;
+    rawVertices=decode(layout.vertices,Uint16Array);
+    stopIndex=new Map(layout.stopIds.map((id,i)=>[id,i]));
+    // Every style draws the same way from its own solved levels; actual geography has one level,
+    // drawn at true scale.
+    trueScale=layout.style==="geography";
+    strength=layout.straight;
+  };
   const vertex=(x,y)=>[x,y,...levels.flatMap(l=>l.field(x,y))];
   // Streets, rail and their labels follow the lines through pegged points solved for each level.
-  const rawPegs=layout.pegs?decode(layout.pegs,Int32Array):null;
   const pegVertex=i=>{
     const x=rawPegs[2*i]/4,y=rawPegs[2*i+1]/4;
     return [x,y,...levels.flatMap(l=>[x+l.pegs[2*i]/4,y+l.pegs[2*i+1]/4])];
   };
-  const rawVertices=decode(layout.vertices,Uint16Array);
   const graphVertex=i=>{
     const x=rawVertices[2*i]/4,y=rawVertices[2*i+1]/4;
     return [x,y,...levels.flatMap(l=>[x+l.vertices[2*i]/4,y+l.vertices[2*i+1]/4])];
   };
-  const stopIndex=new Map(layout.stopIds.map((id,i)=>[id,i]));
+  // `applyLayout` overwrites the stops' coordinates with where they are drawn, so keep the raw ones.
+  const rawStops=Object.fromEntries(Object.entries(D.stops).map(([id,{x,y}])=>[id,[x,y]]));
   const stopVertex=id=>{
-    const {x,y}=D.stops[id],i=stopIndex.get(id);
+    const [x,y]=rawStops[id],i=stopIndex.get(id);
     return [x,y,...levels.flatMap(l=>[x+l.stops[2*i]/4,y+l.stops[2*i+1]/4])];
   };
-  // Every style draws the same way from its own solved levels; actual geography has one level,
-  // drawn at true scale.
-  const trueScale=layout.style==="geography";
-  let strength=layout.straight;
   function locate(p) {
     const n=levels.length-1, s=strength*n, k=Math.max(0,Math.min(n-1,Math.floor(s))), f=n?s-k:0, i=2+2*k;
     return f ? [p[i]+f*(p[i+2]-p[i]),p[i+1]+f*(p[i+3]-p[i+1])] : [p[i],p[i+1]];
   }
   // Subdivide long source segments before projecting; warping just their end points can
-  // put a curved street on the wrong side of a bus line.
+  // put a curved street on the wrong side of a bus line. The subdivision is the same in every
+  // style, so each part keeps its raw samples and takes its `points` from the bound layout.
   const outlines=[...svg.querySelectorAll("#land path,#streets path,#rail path")].map(el=>{
     const raw=el.getAttribute("d");
     if(el.dataset.peg!==undefined)
-      return {el,parts:D.pegPaths[el.dataset.peg].map(ids=>({points:ids.map(pegVertex),closed:false}))};
+      return {el,parts:D.pegPaths[el.dataset.peg].map(ids=>({ids,closed:false}))};
     const parts=(raw.match(/M[^M]+/g)||[]).map(part=>{
       const closed=part.endsWith("Z"), coords=part.slice(1,closed?-1:undefined).split(" ").map(pair=>pair.split(",").map(Number));
-      const points=[vertex(...coords[0])];
+      const samples=[coords[0]];
       for(let k=1;k<coords.length;k++){
         const [a,b]=coords[k-1],[x,y]=coords[k],steps=Math.max(1,Math.ceil(Math.hypot(x-a,y-b)/layout.segmentLength));
-        for(let i=1;i<=steps;i++) points.push(vertex(a+(x-a)*i/steps,b+(y-b)*i/steps));
+        for(let i=1;i<=steps;i++) samples.push([a+(x-a)*i/steps,b+(y-b)*i/steps]);
       }
-      return {points,closed};
+      return {samples,closed};
     });
     return {el,parts};
   });
@@ -131,7 +140,7 @@ function startAtlas(D) {
   // match the CSS line widths, and corners get at least the bundle's half-width plus a lane.
   const LEVELS={detail:{pitch:6.5,stroke:4.8,tolerance:5,radius:70,dash:[22,14]},
     overview:{pitch:32,stroke:26,tolerance:14,radius:160,dash:[36,50]}};
-  const network=layout.edges.map(([ids,groups],e)=>({points:ids.map(graphVertex),groups,ends:[ids[0],ids.at(-1)],
+  const network=layout.edges.map(([ids,groups],e)=>({ids,groups,ends:[ids[0],ids.at(-1)],
     index:new Map(groups.map((g,i)=>[g,i])),streets:(D.streets?.edges[e]||[]).flatMap(([n,s])=>Array(n).fill(s))}));
   const graphs=Object.fromEntries(Object.entries(LEVELS).map(([level,spec])=>{
     const nodes=new Map();
@@ -166,13 +175,15 @@ function startAtlas(D) {
     layer.hit=layer.el.cloneNode(false); layer.hit.classList.add("hit");
     layer.el.after(layer.hit); allPaths.push(layer.hit);
   }
-  const locations=[...Object.entries(D.stops).map(([id,obj])=>({obj,p:stopVertex(id),tangent:null})),...D.labels.map(obj=>{
-    const p=obj.peg!==undefined?pegVertex(obj.peg):obj.vertex!==undefined?graphVertex(obj.vertex):
-      obj.stop?stopVertex(obj.stop):vertex(obj.x,obj.y);
-    const tangent=obj.angle===undefined?null:pegVertex(obj.tangent);
-    return {obj,p,tangent};
+  // Where each stop and label sits, found in the bound layout: `place` gives its located point,
+  // `turn` the point after it that sets a label's angle.
+  const locations=[...Object.keys(D.stops).map(id=>({obj:D.stops[id],place:()=>stopVertex(id),turn:null})),...D.labels.map(obj=>{
+    const raw=[obj.x,obj.y];
+    const place=()=>obj.peg!==undefined?pegVertex(obj.peg):obj.vertex!==undefined?graphVertex(obj.vertex):
+      obj.stop?stopVertex(obj.stop):vertex(...raw);
+    return {obj,place,turn:obj.angle===undefined?null:()=>pegVertex(obj.tangent)};
   })];
-  const railStations=[...$("rail").querySelectorAll("circle")].map(el=>[el,pegVertex(+el.dataset.peg)]);
+  const railStations=[...$("rail").querySelectorAll("circle")].map(el=>({el,peg:+el.dataset.peg}));
   // The city's area on the map: the cells its lines pass through, with the gaps between lines up
   // to CITY.close apart and every space they enclose, such as the inside of a ring road. Exit
   // arrows end outside it, so a line leaving the city is seen to leave it.
@@ -221,10 +232,26 @@ function startAtlas(D) {
     return i>=0&&j>=0&&i<city.nx&&j<city.ny&&city.cells[j*city.nx+i]===1;
   };
   const bend=$("bend");
-  bend.value=Math.round(strength*1000);
-  function applyLayout() {
+  const nycText=$("nyc").textContent;
+  // Everything that follows from the layout: where each point lies at every level, and the controls.
+  function bindLayout(next) {
+    loadLevels(next);
+    for(const {parts} of outlines) for(const part of parts)
+      part.points=part.ids?part.ids.map(pegVertex):part.samples.map(([x,y])=>vertex(x,y));
+    for(const edge of network) edge.points=edge.ids.map(graphVertex);
+    for(const place of locations){place.p=place.place();place.tangent=place.turn&&place.turn();}
+    for(const station of railStations) station.p=pegVertex(station.peg);
+    bend.value=Math.round(strength*1000);
+    // Actual geography has nothing to straighten.
+    $("layout").hidden=trueScale;
+    $("north").lastElementChild.textContent=trueScale?"N":"≈ N";
+    $("nyc").textContent=layout.style==="chicago"?"ברירת מחדל · Chicago diagram":nycText;
+  }
+  // `target`, a view in the drawing's own units, replaces the camera's place unless the map was
+  // fitted to the window, which stays fitted.
+  function applyLayout(target) {
     stopLink=null;
-    const anchor=(camera.s>camera.fit) && Object.values(D.stops).reduce((best,p)=>
+    const anchor=!target && (camera.s>camera.fit) && Object.values(D.stops).reduce((best,p)=>
       Math.hypot(p.x-camera.x,p.y-camera.y)<Math.hypot(best.x-camera.x,best.y-camera.y)?p:best);
     const offset=anchor && [camera.x-anchor.x,camera.y-anchor.y];
     for(const {el,parts} of outlines) el.setAttribute("d",parts.map(({points,closed})=>
@@ -274,8 +301,12 @@ function startAtlas(D) {
       xs.push(E[0]+ux*(d+300)); ys.push(E[1]+uy*(d+300));
     }
     Object.assign(extent,{x0:Math.min(...xs)-350,y0:Math.min(...ys)-350,x1:Math.max(...xs)+350,y1:Math.max(...ys)+350});
-    if(camera.w){camera.fit=fitScale();if(wasFit) fit(); else if(camera.s<camera.fit) camera.s=camera.fit;}
-    for(const [el,p] of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
+    if(camera.w){
+      camera.fit=fitScale();
+      if(target) Object.assign(camera,{x:target.x,y:target.y,s:Math.min(maxScale(),target.s)});
+      if(wasFit || (target && camera.s<=camera.fit)) fit(); else {camera.s=Math.max(camera.s,camera.fit);panLimit();}
+    }
+    for(const {el,p} of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
     if(anchor){camera.x=anchor.x+offset[0];camera.y=anchor.y+offset[1];panLimit();}
     const table=layout.reductions,i=strength*(table.length-1),k=Math.max(0,Math.min(table.length-2,Math.floor(i)));
     const pct=Math.round(100*(table.length>1?table[k]+(i-k)*(table[k+1]-table[k]):table[0]));
@@ -289,11 +320,23 @@ function startAtlas(D) {
     if(!layoutFrame) layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;applyLayout();});
   }
   bend.oninput=changeLayout;
-  // Actual geography has nothing to straighten.
-  $("layout").hidden=trueScale;
-  $("north").lastElementChild.textContent=trueScale?"N":"≈ N";
-  if(layout.style==="chicago") $("nyc").textContent="ברירת מחדל · Chicago diagram";
+  // Draws another style of this map in place, holding the view over the same ground. False, with
+  // nothing changed, if `next` is not another style of this map.
+  function restyle(next) {
+    const same=["edges","vertices","pegs","stopIds","segmentLength"].every(k=>JSON.stringify(next.layout[k])===JSON.stringify(layout[k]));
+    if(!same || next.date!==D.date || next.w!==D.w || next.h!==D.h) return false;
+    const landmarks=()=>{
+      const at=new Float64Array(rawVertices.length);
+      for(let i=0;i<at.length/2;i++) at.set(locate(graphVertex(i)),2*i);
+      return at;
+    };
+    const from=landmarks();
+    bindLayout(next.layout);
+    applyLayout(camera.w ? transferView(from,landmarks(),camera) : undefined);
+    return true;
+  }
   $("nyc").onclick=()=>{bend.value=Math.round(layout.straight*1000);changeLayout();};
+  bindLayout(D.layout);
   applyLayout();
   const paletteButtons = new Map();
   // Lines stack in the build's order: where lines cross, the busier family goes over. A hovered or
@@ -1114,11 +1157,17 @@ function startAtlas(D) {
     }else return;
     e.preventDefault();
   };
-  // The query keeps the selection after the city and style, so a reload or a shared link shows it.
-  const kept=new URLSearchParams(location.search), routes=kept.getAll("route").filter(n=>D.lines[n]);
-  hideOthers=kept.get("hide")==="1";
-  if(routes.length) choose({routes,trips:Object.fromEntries(kept.getAll("trip").flatMap(id=>
-    routes.filter(n=>D.lines[n].some(d=>d.id===id)).map(n=>[n,id])))});
-  else if(D.stops[kept.get("stop")]) stopAt(kept.get("stop"),false,true);
-  else if(D.destinations[kept.get("destination")]) choose({destination:kept.get("destination")});
+  // The query keeps the selection after the city and style, so a reload, a shared link or going
+  // back to another style shows it.
+  function recall(kept) {
+    const routes=kept.getAll("route").filter(n=>D.lines[n]);
+    hideOthers=kept.get("hide")==="1";
+    if(routes.length) choose({routes,trips:Object.fromEntries(kept.getAll("trip").flatMap(id=>
+      routes.filter(n=>D.lines[n].some(d=>d.id===id)).map(n=>[n,id])))});
+    else if(D.stops[kept.get("stop")]) stopAt(kept.get("stop"),false,true);
+    else if(D.destinations[kept.get("destination")]) choose({destination:kept.get("destination")});
+    else if(selection) choose(null);
+  }
+  recall(new URLSearchParams(location.search));
+  return {restyle,recall};
 }
