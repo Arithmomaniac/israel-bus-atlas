@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {roundTrack, trackLength, drawTrip} = require("../scripts/atlas/network.js");
+const {roundTrack, trackLength, drawTrip, transferView} = require("../scripts/atlas/network.js");
 
 // Two families share an L-shaped street of two edges that meet at a junction.
 const spec = {pitch: 6.5, stroke: 4.8, tolerance: 1, radius: 70};
@@ -39,4 +39,35 @@ test("a route's two directions on one lane dash in step, and each line's dashes 
     assert.ok(near(pieces(trip.dashed)[0][0], trip.points[0]));
     assert.ok(near(pieces(trip.dashed).at(-1).at(-1), trip.points.at(-1)));
   }
+});
+
+// Landmarks on a 10-unit grid, drawn one way (`from`) and another (`to`), seen through a view whose
+// window covers about 280 x 210 units.
+const view = {x: 3, y: -4, s: 2, w: 800, h: 600};
+const landmarks = [];
+for (let x = -300; x <= 300; x += 10) for (let y = -300; y <= 300; y += 10) landmarks.push(x, y);
+const redrawn = map => landmarks.map((v, i) => map(v, i%2));
+const sameView = (actual, expected) => {
+  for (const key of ["x", "y", "s"]) assert.ok(Math.abs(actual[key]-expected[key]) < 1e-9*Math.max(1, Math.abs(expected[key])), `${key}: ${actual[key]}`);
+};
+
+test("a view keeps its position and scale when the landmarks are drawn the same way", () => {
+  sameView(transferView(landmarks, landmarks, view), view);
+});
+
+test("a view follows the landmarks when the whole drawing shifts", () => {
+  const shift = [100, -50];
+  const moved = transferView(landmarks, redrawn((v, axis) => v+shift[axis]), view);
+  sameView(moved, {x: view.x+shift[0], y: view.y+shift[1], s: view.s});
+});
+
+test("a view zooms by the factor the landmarks around it were stretched", () => {
+  const stretch = 2;
+  const moved = transferView(landmarks, redrawn(v => v*stretch), view);
+  assert.ok(Math.abs(moved.s*stretch/view.s-1) < .05, `${moved.s}`);
+  assert.ok(Math.hypot(moved.x-view.x*stretch, moved.y-view.y*stretch) < 10, `${moved.x},${moved.y}`);
+});
+
+test("a view is left alone when there are no landmarks to follow", () => {
+  sameView(transferView([], [], view), view);
 });

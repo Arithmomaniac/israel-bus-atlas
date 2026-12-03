@@ -317,6 +317,39 @@ function drawTrip(graph, steps, group, dash, city=[0,steps.length]) {
   const [before,{d,points},after]=part;
   return {d,points,arrows:arrowsAlong(points),dashed,before,after};
 }
+// Where a view of one drawing of the network lies in another drawing of it. `from` and `to`
+// hold the same landmarks, as flat x,y lists, drawn each way. The view is its centre (x,y) in
+// drawn units, its scale s in pixels per unit and its size in pixels. Styles fold the plane, so
+// no formula maps one drawing to another; instead each point moves as its nearest landmarks do.
+// The new scale keeps the landmarks around the centre as far apart on screen as they were.
+function transferView(from, to, {x, y, s, w, h}, {near=8, soft=25, spread=.35}={}) {
+  const count=from.length/2;
+  const move=(px,py)=>{
+    const best=[];
+    for(let i=0;i<count;i++) {
+      const dx=from[2*i]-px, dy=from[2*i+1]-py, d=dx*dx+dy*dy;
+      if(best.length<near || d<best[best.length-1][0]) {
+        let at=best.length;
+        while(at>0 && best[at-1][0]>d) at--;
+        best.splice(at,0,[d,i]);
+        if(best.length>near) best.pop();
+      }
+    }
+    let total=0, mx=0, my=0;
+    for(const [d,i] of best) {
+      const weight=1/(d+soft);
+      total+=weight; mx+=weight*(to[2*i]-from[2*i]); my+=weight*(to[2*i+1]-from[2*i+1]);
+    }
+    return total ? [px+mx/total,py+my/total] : [px,py];
+  };
+  const offsets=[-1,0,1].flatMap(i=>[-1,0,1].map(j=>[i*spread*w,j*spread*h]));
+  const before=offsets.map(([ox,oy])=>[x+ox/s,y+oy/s]), after=before.map(p=>move(...p));
+  const centre=move(x,y);
+  const rms=(points,[cx,cy])=>Math.sqrt(points.reduce((sum,[px,py])=>sum+(px-cx)**2+(py-cy)**2,0)/points.length);
+  const wide=rms(after,centre);
+  const onScreen=Math.hypot(spread*w,spread*h)*Math.sqrt(6/9);
+  return {x:centre[0], y:centre[1], s:wide>0 && isFinite(wide) ? onScreen/wide : s};
+}
 if(typeof module!=="undefined" && module.exports)
   module.exports={simplifyLine,roundTrack,trimTrack,offsetTrack,reverseTrack,trackEnds,trackLength,sampleTrack,
-    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip};
+    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip,transferView};
