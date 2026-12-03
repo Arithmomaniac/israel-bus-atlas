@@ -32,8 +32,10 @@
     <details id="layout"><summary>עיצוב המפה <small>Map layout</small></summary>
       <label for="bend">יישור קווים · Corridor straightening</label>
       <input id="bend" type="range" min="0" max="1000" step="1">
-      <output id="bend-value" for="bend"></output>
-      <button type="button" id="nyc">ברירת מחדל · NYC reference</button>
+      <label for="enlarge">הגדלת שכונות · Neighbourhood enlargement</label>
+      <input id="enlarge" type="range" min="0" max="1000" step="1">
+      <label id="grid-pick"><input id="grid" type="checkbox">רשת זוויתית · Octilinear grid</label>
+      <output id="layout-value" for="bend enlarge grid"></output>
     </details>
     <details id="connections" hidden><summary>יעדים מחוץ לעיר <small>Beyond the city</small></summary><div id="cities"></div></details>
     <div class="rule"></div>

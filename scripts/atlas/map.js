@@ -1,6 +1,7 @@
 "use strict";
-// Draws one map from its data, ``D``: called by loader.js once the map's data file has loaded.
-function startAtlas(D) {
+// Draws one map from its data, ``D``: called by loader.js once the map's data file has loaded, with
+// the path of its grid layouts and the preset to show when the query names no layout.
+function startAtlas(D, options={}) {
   const $ = id => document.getElementById(id);
   const svg = $("atlas"), guide = $("guide");
   const ns = "http://www.w3.org/2000/svg";
@@ -78,35 +79,43 @@ function startAtlas(D) {
       return [x+delta(0)/4,y+delta(1)/4];
     };
   }
-  // The network is laid out at evenly spaced straightening strengths; the slider blends the
-  // two nearest. A located point is its raw position followed by its position at each level:
-  // bus lines and stops use their solved positions, every other layer a field fitted to them.
-  const levels=layout.levels.map(l=>({vertices:decode(l.vertices,Int16Array),stops:decode(l.stops,Int16Array),
-    field:unpack(l.field),pegs:l.pegs&&decode(l.pegs,Int16Array)}));
-  const vertex=(x,y)=>[x,y,...levels.flatMap(l=>l.field(x,y))];
+  // The network is laid out at evenly spaced straightening strengths for each neighbourhood
+  // enlargement; the two sliders blend the four nearest levels. Bus lines and stops use their
+  // solved positions, every other layer a field fitted to them. A located point is its raw
+  // position, its source and that source's index, then its position at each level. Each level
+  // also has an octilinear layout, loaded with the grid and shown one at a time.
+  const S=layout.strengths.length, E=layout.enlargements.length;
+  const readLevel=l=>({vertices:decode(l.vertices,Int16Array),stops:decode(l.stops,Int16Array),
+    field:unpack(l.field),pegs:l.pegs&&decode(l.pegs,Int16Array)});
+  const levels=layout.levels.map(readLevel), sources=[null,"pegs","vertices","stops"];
+  function place(level,x,y,kind,i) {
+    if(!kind) return level.field(x,y);
+    const d=level[sources[kind]];
+    return [x+d[2*i]/4,y+d[2*i+1]/4];
+  }
+  const point=(x,y,kind=0,i=0)=>[x,y,kind,i,...levels.flatMap(l=>place(l,x,y,kind,i))];
+  const vertex=(x,y)=>point(x,y);
   // Streets, rail and their labels follow the lines through pegged points solved for each level.
   const rawPegs=layout.pegs?decode(layout.pegs,Int32Array):null;
-  const pegVertex=i=>{
-    const x=rawPegs[2*i]/4,y=rawPegs[2*i+1]/4;
-    return [x,y,...levels.flatMap(l=>[x+l.pegs[2*i]/4,y+l.pegs[2*i+1]/4])];
-  };
+  const pegVertex=i=>point(rawPegs[2*i]/4,rawPegs[2*i+1]/4,1,i);
   const rawVertices=decode(layout.vertices,Uint16Array);
-  const graphVertex=i=>{
-    const x=rawVertices[2*i]/4,y=rawVertices[2*i+1]/4;
-    return [x,y,...levels.flatMap(l=>[x+l.vertices[2*i]/4,y+l.vertices[2*i+1]/4])];
-  };
+  const graphVertex=i=>point(rawVertices[2*i]/4,rawVertices[2*i+1]/4,2,i);
   const stopIndex=new Map(layout.stopIds.map((id,i)=>[id,i]));
-  const stopVertex=id=>{
-    const {x,y}=D.stops[id],i=stopIndex.get(id);
-    return [x,y,...levels.flatMap(l=>[x+l.stops[2*i]/4,y+l.stops[2*i+1]/4])];
+  const stopVertex=id=>point(D.stops[id].x,D.stops[id].y,3,stopIndex.get(id));
+  // The layout shown: blended levels, as weighted offsets into a point, or one grid level. With
+  // neither straightening nor enlargement, the lines are at their true positions, drawn to scale.
+  const view={straight:0,enlarge:0,grid:false};
+  let corners=[[4,1]], gridLevel=null, gridData=null, trueScale=false;
+  const axis=(t,n)=>{
+    const s=t*(n-1), k=Math.max(0,Math.min(n-2,Math.floor(s)));
+    return n>1?[[k,1-(s-k)],[k+1,s-k]]:[[0,1]];
   };
-  // Every style draws the same way from its own solved levels; actual geography has one level,
-  // drawn at true scale.
-  const trueScale=layout.style==="geography";
-  let strength=layout.straight;
+  const gridIndex=()=>Math.round(view.enlarge*(E-1))*S+Math.round(view.straight*(S-1));
   function locate(p) {
-    const n=levels.length-1, s=strength*n, k=Math.max(0,Math.min(n-1,Math.floor(s))), f=n?s-k:0, i=2+2*k;
-    return f ? [p[i]+f*(p[i+2]-p[i]),p[i+1]+f*(p[i+3]-p[i+1])] : [p[i],p[i+1]];
+    if(gridLevel) return place(gridLevel,p[0],p[1],p[2],p[3]);
+    let x=0,y=0;
+    for(const [i,w] of corners){x+=w*p[i];y+=w*p[i+1];}
+    return [x,y];
   }
   // Subdivide long source segments before projecting; warping just their end points can
   // put a curved street on the wrong side of a bus line.
@@ -220,10 +229,18 @@ function startAtlas(D) {
     const i=Math.floor((x-city.ox)/city.c), j=Math.floor((y-city.oy)/city.c);
     return i>=0&&j>=0&&i<city.nx&&j<city.ny&&city.cells[j*city.nx+i]===1;
   };
-  const bend=$("bend");
-  bend.value=Math.round(strength*1000);
+  const bend=$("bend"), enlarge=$("enlarge"), gridBox=$("grid"), picker=$("style"), presets=layout.presets;
+  const interp=(list,t)=>{
+    const s=t*(list.length-1), k=Math.max(0,Math.min(list.length-2,Math.floor(s)));
+    return list.length>1?list[k]+(s-k)*(list[k+1]-list[k]):list[0];
+  };
   function applyLayout() {
     stopLink=null;
+    gridLevel=view.grid&&gridData?gridData.levels[gridIndex()]:null;
+    corners=[];
+    for(const [j,g] of axis(view.enlarge,E)) for(const [k,f] of axis(view.straight,S))
+      if(g*f>1e-9) corners.push([4+2*(j*S+k),g*f]);
+    trueScale=!gridLevel&&!view.straight&&!view.enlarge;
     const anchor=(camera.s>camera.fit) && Object.values(D.stops).reduce((best,p)=>
       Math.hypot(p.x-camera.x,p.y-camera.y)<Math.hypot(best.x-camera.x,best.y-camera.y)?p:best);
     const offset=anchor && [camera.x-anchor.x,camera.y-anchor.y];
@@ -277,24 +294,85 @@ function startAtlas(D) {
     if(camera.w){camera.fit=fitScale();if(wasFit) fit(); else if(camera.s<camera.fit) camera.s=camera.fit;}
     for(const [el,p] of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
     if(anchor){camera.x=anchor.x+offset[0];camera.y=anchor.y+offset[1];panLimit();}
-    const table=layout.reductions,i=strength*(table.length-1),k=Math.max(0,Math.min(table.length-2,Math.floor(i)));
-    const pct=Math.round(100*(table.length>1?table[k]+(i-k)*(table[k+1]-table[k]):table[0]));
-    $("bend-value").textContent=!layout.sample?"No reference corridors in this extract":
-      `${Math.abs(pct)}% ${pct<0?"more":"less"} excess length than geography · median of ${layout.sample} local bus corridors`;
+    const g=gridLevel&&gridIndex();
+    const pct=Math.round(100*(gridLevel?gridData.reductions[g]:
+      interp(layout.reductions.map(row=>interp(row,view.straight)),view.enlarge)));
+    $("layout-value").textContent=(!layout.sample?"No reference corridors in this extract":
+      `${Math.abs(pct)}% ${pct<0?"more":"less"} excess length than geography · median of ${layout.sample} local bus corridors`)+
+      (gridLevel?` · ${Math.round(100*gridData.octilinear[g])}% of line length on the grid`+
+        (gridData.failed[g]?`, ${gridData.failed[g]} edges off it`:""):"");
+    $("north").lastElementChild.textContent=trueScale?"N":"≈ N";
     schedule();
   }
-  let layoutFrame=0;
-  function changeLayout(){
-    strength=Number(bend.value)/1000;
-    if(!layoutFrame) layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;applyLayout();});
+  // The controls show the view: a preset sets all three, and any other setting is custom. With
+  // the grid on, the sliders step between its layouts.
+  let gridOffered=Boolean(options.grid&&presets.chicago);
+  $("grid-pick").hidden=!gridOffered;
+  for(const option of [...picker.options]) if(option.value!=="custom" && !presets[option.value]) option.remove();
+  const preset=()=>Object.keys(presets).find(name=>{
+    const p=presets[name];
+    return p.grid===view.grid && Math.abs(p.straight-view.straight)<5e-4 && Math.abs(p.enlarge-view.enlarge)<5e-4;
+  });
+  let layoutFrame=0, gridScript=null;
+  function setView(next, now=false) {
+    Object.assign(view,next);
+    view.grid=view.grid&&gridOffered;
+    for(const [key,n,input] of [["straight",S,bend],["enlarge",E,enlarge]]) {
+      if(view.grid&&n>1) view[key]=Math.round(view[key]*(n-1))/(n-1);
+      input.disabled=n<2;
+      input.step=view.grid&&n>1?1000/(n-1):1;
+      input.value=Math.round(view[key]*1000);
+    }
+    gridBox.checked=view.grid;
+    const name=preset();
+    picker.querySelector('[value="custom"]').hidden=Boolean(name);
+    picker.value=name||"custom";
+    if(view.grid&&!gridData) loadGrid();
+    if(now) applyLayout();
+    else if(!layoutFrame) layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;applyLayout();});
   }
-  bend.oninput=changeLayout;
-  // Actual geography has nothing to straighten.
-  $("layout").hidden=trueScale;
-  $("north").lastElementChild.textContent=trueScale?"N":"≈ N";
-  if(layout.style==="chicago") $("nyc").textContent="ברירת מחדל · Chicago diagram";
-  $("nyc").onclick=()=>{bend.value=Math.round(layout.straight*1000);changeLayout();};
-  applyLayout();
+  // The grid's layouts are loaded the first time it is switched on, by script tag like the map.
+  function loadGrid() {
+    if(window.atlasGrid) {
+      const g=window.atlasGrid;
+      gridData={...g,levels:g.levels.map(readLevel)};
+      svg.style.visibility="";
+      return setView({});
+    }
+    if(gridScript) return;
+    gridBox.disabled=true;
+    gridScript=Object.assign(document.createElement("script"),{src:options.grid});
+    gridScript.onload=()=>{gridBox.disabled=false;loadGrid();};
+    gridScript.onerror=()=>{
+      $("grid-pick").hidden=true; svg.style.visibility="";
+      picker.querySelector('[value="chicago"]')?.remove(); gridOffered=false; setView({});
+    };
+    document.head.append(gridScript);
+  }
+  // The layout is kept in the query, after the city: a preset by name, any other by its settings.
+  function rememberLayout() {
+    const q=new URLSearchParams(location.search), name=preset();
+    for(const key of ["s","e","grid"]) q.delete(key);
+    if(name) q.set("style",name);
+    else {q.delete("style");q.set("s",view.straight);q.set("e",view.enlarge);if(view.grid)q.set("grid","1");}
+    history.replaceState(null,"","?"+q+location.hash);
+  }
+  bend.oninput=()=>{setView({straight:bend.value/1000});rememberLayout();};
+  enlarge.oninput=()=>{setView({enlarge:enlarge.value/1000});rememberLayout();};
+  gridBox.onchange=()=>{setView({grid:gridBox.checked});rememberLayout();};
+  picker.onchange=()=>{
+    if(!presets[picker.value]) return;
+    const {straight,enlarge,grid}=presets[picker.value];
+    setView({straight,enlarge,grid});rememberLayout();
+  };
+  {
+    const q=new URLSearchParams(location.search), number=key=>Math.max(0,Math.min(1,Number(q.get(key))||0));
+    const {straight,enlarge,grid}=presets[q.get("style")] || (["s","e","grid"].some(k=>q.has(k)) ?
+      {straight:number("s"),enlarge:number("e"),grid:q.get("grid")==="1"} : presets[options.preset]||presets.nyc);
+    // A shared link to a grid layout waits for the grid rather than showing another layout first.
+    if(grid&&gridOffered&&!window.atlasGrid) svg.style.visibility="hidden";
+    setView({straight,enlarge,grid},true);
+  }
   const paletteButtons = new Map();
   // Lines stack in the build's order: where lines cross, the busier family goes over. A hovered or
   // selected route, or the routes of a selected stop or destination, rise above all other lines.
@@ -506,8 +584,8 @@ function startAtlas(D) {
     const routes=d.routes.map(n=>`\u2068${n}\u2069`).join(" · ");
     b.append(create("small",[d.en,routes].filter(Boolean).join(" · "))); $("cities").append(b);
   }
-  // The selection is kept in the query, after the city and style, which loader.js sets; the
-  // style picker carries it to the same city's other styles.
+  // The selection is kept in the query, after the city and layout, which loader.js and
+  // rememberLayout set; the layout controls keep it.
   function remember() {
     const q=new URLSearchParams(location.search), s=selection;
     for(const key of ["route","trip","stop","destination","hide"]) q.delete(key);
@@ -1114,7 +1192,7 @@ function startAtlas(D) {
     }else return;
     e.preventDefault();
   };
-  // The query keeps the selection after the city and style, so a reload or a shared link shows it.
+  // The query keeps the selection after the city and layout, so a reload or a shared link shows it.
   const kept=new URLSearchParams(location.search), routes=kept.getAll("route").filter(n=>D.lines[n]);
   hideOthers=kept.get("hide")==="1";
   if(routes.length) choose({routes,trips:Object.fromEntries(kept.getAll("trip").flatMap(id=>

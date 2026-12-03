@@ -41,13 +41,17 @@ jobs:
               write_page(temporary)
               assert text == (Path(temporary) / "index.html").read_text(encoding="utf-8"), "Rebuild index.html from current sources"
           config = json.loads(re.search(r'<script[^>]+id="atlas-config"[^>]*>(.*?)</script>', text, re.S)[1])
+
+          def load(path, prefix):
+              payload = (site / path).read_text(encoding="utf-8")
+              assert payload.startswith(prefix), path
+              return json.loads(payload.removeprefix(prefix).rstrip().removesuffix(";"))
           for city in config["cities"]:
-              for style in config["styles"]:
-                  path = site / config["maps"][city["slug"]][style["slug"]]
-                  payload = path.read_text(encoding="utf-8")
-                  assert payload.startswith("window.atlasPage="), path
-                  page = json.loads(payload.removeprefix("window.atlasPage=").rstrip().removesuffix(";"))
-                  assert page["svg"] and page["css"] and page["data"], path
+              files = config["maps"][city["slug"]]
+              page = load(files["map"], "window.atlasPage=")
+              assert page["svg"] and page["css"] and page["data"], files["map"]
+              grid = load(files["grid"], "window.atlasGrid=")
+              assert len(grid["levels"]) == len(page["data"]["layout"]["levels"]), files["grid"]
           PY
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
