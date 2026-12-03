@@ -33,6 +33,7 @@ are pegged to the lines where they meet them (``Pegs``).
 
 import base64
 from collections import defaultdict
+from itertools import pairwise
 
 import numpy as np
 from scipy.ndimage import gaussian_filter
@@ -79,9 +80,10 @@ ROOM = 1500.
 # The cost is nearly linear in the deflection (total turning), with a quadratic core this wide,
 # so concentrating or spreading a real turn costs the same.
 TURN, CORE = 4., .05
-# The browser blends between layouts solved at these strengths; other layers follow fields
-# of this grid spacing.
+# The browser blends between layouts solved at these strengths and enlargements (scales of how
+# much larger crowded neighbourhoods are drawn); other layers follow fields of this grid spacing.
 STRENGTHS = (0., .25, .5, .75, 1.)
+ENLARGEMENTS = (0., .5, 1.)
 FIELD_STEP = 48.
 # Streets and their labels within this distance of a line ride it (``Pegs``); others ease back
 # to the background field over about this distance along the street network.
@@ -426,24 +428,27 @@ class Problem:
         return report(X, measure, self.rules)
 
 
-def layout_network(net, bounds, trips, strengths, stops, enlarge=True):
-    """Line positions and the background warp at each straightening strength, each solve
-    starting from the previous one. Without ``enlarge`` no neighbourhood is drawn larger."""
+def layout_network(net, bounds, trips, strengths, stops, enlargements=(1.,)):
+    """Line positions and the background warp at each enlargement and straightening strength.
+    An enlargement scales how much larger crowded neighbourhoods are drawn: at 0 none is. At each,
+    the solves run through the strengths, each starting from the previous one."""
     mesh = Mesh((bounds[0]-ROOM, bounds[1]-ROOM, bounds[2]+ROOM, bounds[3]+ROOM))
     measure = net.distances(net.raw, trips)
     triples = bends(net, trips)
     content = built_up(mesh, net.raw)
     busy = content > .5
-    expand = enlargement(mesh, net, stops, busy) if enlarge else np.zeros(content.shape)
-    X, dU = net.raw, np.zeros((mesh.size, 2))
-    for i, strength in enumerate(strengths):
-        problem = Problem(net, mesh, triples, strength, content, expand)
-        # The first solve starts from geography and has the most to move.
-        X, dU = problem.solve(measure, X, dU, ITERATIONS*(2 if i == 0 else 1))
-        scale, stretch = (d[busy] for d in mesh.distortion(dU))
-        yield strength, X, mesh.warp(dU), dict(
-            **problem.report(X, measure), scale=(float(np.percentile(scale, 5)), float(np.percentile(scale, 95))),
-            stretch=float(np.percentile(stretch, 95)), expansion=1+float(expand.max(initial=0)))
+    crowd = enlargement(mesh, net, stops, busy)
+    for enlarge in enlargements:
+        expand = enlarge*crowd
+        X, dU = net.raw, np.zeros((mesh.size, 2))
+        for i, strength in enumerate(strengths):
+            problem = Problem(net, mesh, triples, strength, content, expand)
+            # The first solve starts from geography and has the most to move.
+            X, dU = problem.solve(measure, X, dU, ITERATIONS*(2 if i == 0 else 1))
+            scale, stretch = (d[busy] for d in mesh.distortion(dU))
+            yield enlarge, strength, X, mesh.warp(dU), dict(
+                **problem.report(X, measure), scale=(float(np.percentile(scale, 5)), float(np.percentile(scale, 95))),
+                stretch=float(np.percentile(stretch, 95)), expansion=1+float(expand.max(initial=0)))
 
 def nearest_segments(net, c, points, allowed, reach=150.):
     """Per point, the nearest segment of an allowed edge within ``reach`` at positions ``c`` (-1 if
@@ -524,16 +529,6 @@ class Pegs:
         return base+d
 
 
-def chicago_network(net, bounds, trips, stops):
-    """The geographic and NYC-strength layouts, then the Chicago diagram routed on an octilinear
-    grid from the NYC one (``grid_layout``). The diagram's background starts from the NYC warp
-    and is corrected later to meet the lines."""
-    for strength, X, warp, info in layout_network(net, bounds, trips, (0., .5), stops):
-        yield strength, X, warp, info
-    diagram, failed = octilinear(net, X, trips=trips)
-    yield 1., diagram, warp, dict(info, octilinear=octilinear_share(net, diagram), failed=failed)
-
-
 def fit_field(bounds, src, dst, base, step=40., smooth=.6):
     """A smooth field taking ``src`` to ``dst``: ``base`` plus a harmonic correction, with fixed edges."""
     field = Field(bounds, step)
@@ -574,8 +569,11 @@ def _quarters(values, dtype):
     return base64.b64encode(values.astype(dtype).tobytes()).decode("ascii")
 
 
-def build_layout(edges, trips, bounds, stops, stop_edges, style="nyc", pegs=None, ends=None, skip=()):
-    """Positions for the browser at each straightening level, which it blends linearly.
+def build_layout(edges, trips, bounds, stops, stop_edges, pegs=None, ends=None, skip=(), strengths=STRENGTHS,
+                 enlargements=ENLARGEMENTS, grid=True):
+    """Positions for the browser over a matrix of layouts, one per enlargement and straightening
+    strength, which it blends bilinearly; with ``grid``, each of them also routed on an octilinear
+    grid (``grid_layout``), which it shows one at a time.
 
     ``edges, trips`` come from ``line_graph``. ``stops`` are raw stop positions and ``stop_edges``
     the edges each may sit on, those of the trips calling there; a stop with none follows the
@@ -584,9 +582,13 @@ def build_layout(edges, trips, bounds, stops, stop_edges, style="nyc", pegs=None
     in ``skip``, the roads out of the city, follow its lines rather than being solved with them.
     Positions are quarter units: raw vertices unsigned, raw pegs signed 32-bit, everything else
     as signed offsets from raw.
-    In the ``chicago`` style the last levels are octilinear and the slider's default is the last.
-    The ``geography`` style has one level, solved with no straightening and no enlargement: the
-    lines keep their true positions except where bundles must move apart to keep clear.
+    ``strengths`` and ``enlargements`` each run evenly from 0 to 1, so a slider at t sits at level
+    t*(n-1); the levels run through the strengths at each enlargement in turn. With neither, the
+    lines keep their true positions except where bundles must move apart to keep clear. The grid
+    levels, in the same order, go in ``layout["grid"]`` with their bend-excess reduction, octilinear
+    share and edges left off the grid. The presets are the actual geography, the NYC map, at full
+    enlargement and the strength calibrated to its target reduction, and with ``grid`` the Chicago
+    diagram, routed from half strength at full enlargement.
     """
     net = Network(edges)
     stops = np.asarray(stops, dtype=float)
@@ -643,12 +645,11 @@ def build_layout(edges, trips, bounds, stops, stop_edges, style="nyc", pegs=None
     local = {v: i for i, v in enumerate(out)}
     roads = Pegs(city, net.raw[out], [(local[a], local[b]) for e in skip
                                       for a, b in zip(net.edges[e][:-1], net.edges[e][1:])]) if skip else None
-    solved = (chicago_network(city, bounds, runs, stops) if style == "chicago"
-              else layout_network(city, bounds, runs, (0.,), stops, enlarge=False) if style == "geography"
-              else layout_network(city, bounds, runs, STRENGTHS, stops))
+    solved = layout_network(city, bounds, runs, strengths, stops, enlargements)
     cap = np.where(ends, 0., 30.) if ends is not None else 30.
-    levels, positions, report = [], [], []
-    for strength, solution, warp, info in solved:
+
+    def place(solution, warp):
+        """All the vertices, the browser's level and its fit, for the city's lines at ``solution``."""
         X = net.raw.copy()
         if roads is not None:
             X[out] = roads.place(solution, warp)
@@ -659,56 +660,86 @@ def build_layout(edges, trips, bounds, stops, stop_edges, style="nyc", pegs=None
         on = ~np.isnan(placed[:, 0])
         field = fit_field(bounds, np.vstack((net.raw, stops[on])), np.vstack((X, placed[on])), warp, FIELD_STEP)
         placed[~on] = field.warp(stops[~on])
-        levels.append(dict(vertices=_quarters(X-net.raw, "<i2"), stops=_quarters(placed-stops, "<i2"),
-                           field=field.pack()))
+        level = {"vertices": _quarters(X-net.raw, "<i2"), "stops": _quarters(placed-stops, "<i2"), "field": field.pack()}
+        fit = {"background": float(np.percentile(np.linalg.norm(field.warp(net.raw)-X, axis=1), 95)),
+               "moved": [float(np.percentile(np.linalg.norm(X-net.raw, axis=1), q)) for q in (50, 95, 100)]}
         if pegged is not None:
-            levels[-1]["pegs"] = _quarters(pegged.place(X, field.warp)-pegged.points, "<i2")
+            level["pegs"] = _quarters(pegged.place(X, field.warp)-pegged.points, "<i2")
+            fit["pegged"] = int(pegged.anchored.sum())
+        return X, level, fit
+
+    levels, positions, report, bases = [], [], [], []
+    for enlarge, strength, solution, warp, info in solved:
+        X, level, fit = place(solution, warp)
+        levels.append(level)
         positions.append(X)
-        background = np.linalg.norm(field.warp(net.raw)-X, axis=1)
-        moved = np.linalg.norm(X-net.raw, axis=1)
-        report.append(dict(strength=strength, background=float(np.percentile(background, 95)),
-                           moved=[float(np.percentile(moved, q)) for q in (50, 95, 100)], **info))
+        bases.append((solution, warp))
+        report.append(dict(enlarge=enlarge, strength=strength, grid=False, **fit, **info))
+    reduction, sample = bend_reduction(net, net.raw, chains)
+    straight, nyc, reductions = calibrate(reduction, positions, (len(enlargements), len(strengths)))
+    presets = {"geography": {"straight": 0., "enlarge": 0., "grid": False, "reduction": reductions[0][0]},
+               "nyc": {"straight": straight, "enlarge": 1., "grid": False, "reduction": nyc}}
     layout = dict(vertices=_quarters(net.raw, "<u2"), edges=[[ids.tolist(), groups]
                                                              for ids, groups in zip(net.edges, net.groups)],
-                  levels=levels, segmentLength=FIELD_STEP)
-    if style == "geography":
-        layout.update(style="geography", straight=0., sample=0, reduction=0., reductions=[0.])
-    else:
-        layout.update(calibrate(net, net.raw, positions, chains=chains))
+                  levels=levels, segmentLength=FIELD_STEP, strengths=list(strengths),
+                  enlargements=list(enlargements), sample=sample, reductions=reductions,
+                  presets=presets)
+    if grid:
+        variants = {"levels": [], "reductions": [], "octilinear": [], "failed": []}
+        for (solution, warp), plain in zip(bases, report[:len(bases)]):
+            diagram, failed = octilinear(city, solution, trips=runs)
+            X, level, fit = place(diagram, warp)
+            variants["levels"].append(level)
+            variants["reductions"].append(reduction(X))
+            variants["octilinear"].append(octilinear_share(city, diagram))
+            variants["failed"].append(failed)
+            report.append(dict(plain, grid=True, **fit, octilinear=variants["octilinear"][-1], failed=failed))
+        layout["grid"] = variants
+        chicago = len(strengths)*(len(enlargements)-1)+int(.5*(len(strengths)-1)+.5)
+        presets["chicago"] = {"straight": .5, "enlarge": 1., "grid": True,
+                              "reduction": variants["reductions"][chicago]}
     if pegged is not None:
         layout["pegs"] = _quarters(pegged.points, "<i4")
-        report[-1]["pegged"] = int(pegged.anchored.sum())
-    if style == "chicago":
-        layout.update(style="chicago", straight=1., reduction=layout["reductions"][-1])
     return layout, report
 
 
-def calibrate(net, c, positions, target=.60, chains=None):
-    """Median reduction in excess length over long local edges, along the blended slider. With
-    ``chains`` from ``city_chains``, an edge split only where a road out leaves it counts whole."""
+def bend_reduction(net, c, chains=None):
+    """The median reduction in excess length over long local edges, as a function of positions,
+    and how many edges it measures. With ``chains`` from ``city_chains``, an edge split only where
+    a road out leaves it counts whole."""
     runs = ([chain_ids(net, parts) for parts, groups in chains if groups] if chains is not None
             else [ids for ids, groups in zip(net.edges, net.groups) if groups])
     runs = [ids for ids in runs if np.linalg.norm(np.diff(c[ids], axis=0), axis=1).sum() >= 350 and
             .025 <= excess_length(c[ids]) <= .65]
     base = np.array([excess_length(c[ids]) for ids in runs])
-    settings = np.linspace(0, 1, 41)
 
-    def blend(t):
-        s = t*(len(positions)-1)
-        k = min(int(s), len(positions)-2)
-        return positions[k]+(s-k)*(positions[k+1]-positions[k])
-
-    def reduction(t):
-        X = blend(t)
+    def reduction(X):
         return float(np.median(1-np.array([excess_length(X[ids]) for ids in runs])/base)) if runs else 0.
-    reductions = [reduction(t) for t in settings]
-    strength = float(settings[np.argmin(np.abs(np.asarray(reductions)-target))])
-    for i, (low, high) in enumerate(zip(reductions, reductions[1:])):
+    return reduction, len(runs)
+
+
+def calibrate(reduction, positions, shape, target=.60):
+    """``reduction`` (``bend_reduction``) along both blended sliders, every tenth of a level, for
+    ``positions`` solved at ``shape`` (enlargements, strengths), the strengths at each enlargement
+    in turn; and the strength at full enlargement that gives the ``target``, with its reduction."""
+    rows = [positions[i:i+shape[1]] for i in range(0, len(positions), shape[1])]
+
+    def blend(levels, t):
+        if len(levels) == 1:
+            return levels[0]
+        s = t*(len(levels)-1)
+        k = min(int(s), len(levels)-2)
+        return levels[k]+(s-k)*(levels[k+1]-levels[k])
+    across, along = (np.linspace(0, 1, 10*(n-1)+1) for n in shape)
+    reductions = [[reduction(blend([blend(row, t) for row in rows], u)) for t in along] for u in across]
+    top = reductions[-1]
+    strength = float(along[np.argmin(np.abs(np.asarray(top)-target))])
+    for i, (low, high) in enumerate(pairwise(top)):
         if low <= target <= high and low < high:
-            strength = float(np.interp(target, [low, high], settings[i:i+2]))
+            strength = float(np.interp(target, [low, high], along[i:i+2]))
             break
     strength = round(strength, 3)
-    return dict(straight=strength, sample=len(runs), reduction=reduction(strength), reductions=reductions)
+    return strength, reduction(blend(rows[-1], strength)), reductions
 
 
 def city_chains(net, skip=()):

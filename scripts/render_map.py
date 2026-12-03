@@ -1,7 +1,9 @@
-"""Build a bilingual bus atlas of one city, in one style, from dated GTFS and OSM.
+"""Build a bilingual bus atlas of one city from dated GTFS and OSM.
 
-Every city and style shares one page, ``index.html``; each map is a data file beside it, under
-``maps/``, which the page loads by script tag, so the atlas works offline from the file system.
+Every city shares one page, ``index.html``; each map is a data file beside it, under ``maps/``,
+which the page loads by script tag, so the atlas works offline from the file system. A map holds
+every layout the page's controls blend between; its octilinear layouts are a second file, loaded
+when the grid is first switched on.
 """
 
 import argparse
@@ -20,7 +22,7 @@ from shapely import STRtree
 from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
-from scripts.cities import CITIES, DEFAULT, DEFAULT_STYLE, LIMITED_TRIPS, REAL_STOPS, STYLES, city_argument
+from scripts.cities import CITIES, DEFAULT, DEFAULT_PRESET, LIMITED_TRIPS, PRESETS, REAL_STOPS, city_argument
 from scripts.corridors import city_section_with_offsets, classify_routes, load_approved_families, section_stops
 from scripts.map_layout import join_ends, line_graph
 from scripts.network_layout import Network, build_layout
@@ -327,8 +329,8 @@ def path_data(coords, tolerance):
     return "M" + " ".join(f"{x:.1f},{y:.1f}" for x, y in line.coords)
 
 
-def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
-    """Write the map of ``city`` in ``style`` to ``site/maps/`` and the page for every map, ``site/index.html``."""
+def build(processed, osm, families, site, city=DEFAULT):
+    """Write the map of ``city`` and its grid layouts to ``site/maps/`` and the page for every map, ``site/index.html``."""
     def table(name):
         return pd.read_csv(processed / name, dtype=str, keep_default_na=False)
 
@@ -584,7 +586,7 @@ def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
     out_only = {e for k in roads_out for e, _ in walks[k]} - {e for k in directions for e, _ in walks[k]}
     stop_edges = stop_lines(directions, walks, [s.stop_id for s in stations])
     pegs, peg_paths = peg_background(outlines, stations_drawn, labels, edges)
-    layout, report = build_layout(edges, {key: walks[key] for key in directions}, bounds, sites, stop_edges, style, pegs,
+    layout, report = build_layout(edges, {key: walks[key] for key in directions}, bounds, sites, stop_edges, pegs,
                                   ends=[s.stop_id in terminals for s in stations], skip=out_only)
     layout["stopIds"] = [s.stop_id for s in stations]
     net = Network(edges)
@@ -599,26 +601,32 @@ def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
     for (place, vertex), members in heads_out.items():
         label("exit", net.raw[vertex], place, city_en.get(place, ""), vertex=vertex,
               routes=sorted({m[0] for m in members}, key=number_key), trips=[[trip, end] for _, trip, end in members])
-    background = (f"background within {max(r['background'] for r in report):.0f} of the lines (95th percentile), "
-                  f"{report[-1]['pegged']} street and label points on them.")
-    if style == "chicago":
-        grid = report[-1]
-        print(f"Network: {len(edges)} shared edges; Chicago diagram has {grid['octilinear']:.0%} of line length "
-              f"octilinear ({grid['failed']} edges off the grid) and {layout['reduction']:.1%} median bend-excess "
-              f"reduction on {layout['sample']} local runs; {background}")
-    elif style == "geography":
-        geo = report[-1]
-        print(f"Network: {len(edges)} shared edges; actual geography moves the lines {geo['moved'][0]:.0f} m "
-              f"(median), {geo['moved'][1]:.0f} m (95th percentile) and {geo['moved'][2]:.0f} m at most to keep "
-              f"bundles apart; worst clearance shortfall {geo['detail']['worst']:.1f}, "
-              f"{geo['overview']['violations']} overview conflicts over 10 m; {background}")
-    else:
-        worst = max(r["detail"]["worst"] for r in report)
-        preset = min(report, key=lambda r: abs(r["strength"]-layout["straight"]))
-        print(f"Network: {len(edges)} shared edges; preset {layout['straight']:.3f} gives {layout['reduction']:.1%} "
-              f"median bend-excess reduction on {layout['sample']} local runs; worst clearance shortfall {worst:.1f}; "
-              f"near the preset, {preset['overview']['violations']} overview conflicts over 10 m and local scale "
-              f"{preset['scale'][0]:.2f}-{preset['scale'][1]:.2f}x (stretch p95 {preset['stretch']:.2f}); {background}")
+    presets, plain = layout["presets"], [r for r in report if not r["grid"]]
+    geo = plain[0]
+    nyc = min((r for r in plain if r["enlarge"] == presets["nyc"]["enlarge"]),
+              key=lambda r: abs(r["strength"]-presets["nyc"]["straight"]))
+    print(f"Network: {len(edges)} shared edges in {len(plain)} layouts; worst clearance shortfall "
+          f"{max(r['detail']['worst'] for r in plain):.1f}. Actual geography moves the lines {geo['moved'][0]:.0f} m "
+          f"(median), {geo['moved'][1]:.0f} m (95th percentile) and {geo['moved'][2]:.0f} m at most to keep bundles "
+          f"apart, with {geo['overview']['violations']} overview conflicts over 10 m. The NYC preset, strength "
+          f"{presets['nyc']['straight']:.3f}, gives {presets['nyc']['reduction']:.1%} median bend-excess reduction on "
+          f"{layout['sample']} local runs; near it, {nyc['overview']['violations']} overview conflicts over 10 m and "
+          f"local scale {nyc['scale'][0]:.2f}-{nyc['scale'][1]:.2f}x (stretch p95 {nyc['stretch']:.2f}); full "
+          f"straightening and enlargement give {layout['reductions'][-1][-1]:.1%}.")
+    grid = layout.pop("grid", None)
+    fits = [("in actual geography", geo), ("near the NYC preset", nyc)]
+    if grid is not None:
+        chicago = min((r for r in report if r["grid"]), key=lambda r: (
+            r["enlarge"] != presets["chicago"]["enlarge"], abs(r["strength"]-presets["chicago"]["straight"])))
+        print(f"Grid: {len(grid['levels'])} octilinear layouts, {min(grid['octilinear']):.0%}-"
+              f"{max(grid['octilinear']):.0%} of line length on the grid ({max(grid['failed'])} edges off it at most); "
+              f"the Chicago preset has {chicago['octilinear']:.0%} and {presets['chicago']['reduction']:.1%} median "
+              f"bend-excess reduction.")
+        fits.append(("on the Chicago preset", chicago))
+    print("Fit: 95% of the background within this distance of the lines: "
+          + ", ".join(f"{r['background']:.0f} m {where}" for where, r in fits)
+          + f" ({max(r['background'] for r in report):.0f} m in the worst layout); "
+          f"{report[0]['pegged']} street and label points on them.")
     for key, direction in directions.items():
         direction["path"] = [(e+1)*d for e, d in walks[key]]
         direction["beyond"] = {end: [(e+1)*d for e, d in (backwards(walks[(*key, end)]) if end == "from" else
@@ -665,24 +673,27 @@ def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
     # The family colours are this city's; the rest of the page is shared.
     css = ":root{" + "".join(f"--cp-family-{i}:{color};" for i, color in enumerate(colors)) + "}"
     css += "".join(f".f{i}{{--line:var(--cp-family-{i})}}" for i in range(len(colors)))
-    target = Path(site)/city.map_file(style)
+    target = Path(site)/city.map_file
     target.parent.mkdir(parents=True, exist_ok=True)
     page = dict(css=css, svg=ET.tostring(svg, encoding="unicode"), data=data)
     target.write_text("window.atlasPage=" + json.dumps(page, ensure_ascii=False, separators=(",", ":")) + ";\n",
                       encoding="utf-8")
+    if grid is not None:
+        (Path(site)/city.grid_file).write_text(
+            "window.atlasGrid=" + json.dumps(grid, separators=(",", ":")) + ";\n", encoding="utf-8")
     write_page(site)
     print(f"{target}: {len(numbers)} local routes, {len(paths)} directions, {len(manifest)} stops, "
           f"{len(destinations)} destinations beyond the city; service date {service_date}.")
 
 
 def write_page(site):
-    """The one page for every map, ``site/index.html``. Its query names the city and style, as in
-    ``index.html?city=karmiel&style=chicago``, then the selection; it loads that map's data file."""
+    """The one page for every map, ``site/index.html``. Its query names the city and the layout, as in
+    ``index.html?city=karmiel&style=chicago``, then the selection; it loads that city's data file."""
     base = Path(__file__).with_name("atlas")
-    config = dict(city=DEFAULT.slug, style=DEFAULT_STYLE,
-                  cities=[dict(slug=c.slug, he=c.he, en=c.en) for c in CITIES.values()],
-                  styles=[dict(slug=s, he=he, en=en) for s, (he, en) in STYLES.items()],
-                  maps={c.slug: {s: c.map_file(s).as_posix() for s in STYLES} for c in CITIES.values()})
+    config = {"city": DEFAULT.slug, "preset": DEFAULT_PRESET,
+              "cities": [{"slug": c.slug, "he": c.he, "en": c.en} for c in CITIES.values()],
+              "presets": [{"slug": s, "he": he, "en": en} for s, (he, en) in PRESETS.items()],
+              "maps": {c.slug: {"map": c.map_file.as_posix(), "grid": c.grid_file.as_posix()} for c in CITIES.values()}}
     parts = dict(STYLE=(base / "style.css").read_text(encoding="utf-8"),
                  SCRIPT="\n".join((base / name).read_text(encoding="utf-8") for name in ("network.js", "map.js", "loader.js")),
                  CONFIG=json.dumps(config, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
@@ -700,11 +711,7 @@ if __name__ == "__main__":
     parser.add_argument("--osm", type=Path, help="Default: data/raw/osm-<city>.json")
     parser.add_argument("--families", type=Path, help="Default: config/families/<city>.csv")
     parser.add_argument("--site", type=Path, default=Path("output"),
-                        help="Where index.html and maps/<city>-<style>.js are written (default: output)")
-    parser.add_argument("--style", choices=sorted(STYLES), default=DEFAULT_STYLE,
-                        help="nyc: geographic, after the NYC subway map; chicago: octilinear, after the CTA 'L' "
-                             "diagram; geography: true positions, lines moved only to keep bundles apart")
+                        help="Where index.html, maps/<city>.js and maps/<city>-grid.js are written (default: output)")
     args = parser.parse_args()
     city = CITIES[args.city]
-    build(args.processed or city.processed, args.osm or city.osm, args.families or city.families,
-          args.site, city, args.style)
+    build(args.processed or city.processed, args.osm or city.osm, args.families or city.families, args.site, city)

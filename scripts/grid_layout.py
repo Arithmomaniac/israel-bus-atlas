@@ -18,6 +18,8 @@ from scipy.sparse import csr_matrix, diags
 from scipy.sparse.csgraph import dijkstra
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
+from shapely import STRtree
+from shapely.geometry import LineString
 
 STEPS = np.array([(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)])
 LENGTH = np.hypot(*STEPS.T)
@@ -68,6 +70,7 @@ BAND, SMOOTH, FLOOR, CAP, POWER, EVEN = 50., 300., .25, 3., .5, .9
 # Before that, wiggles shorter than about this many map units are faired out of the lines, so a
 # winding street does not become a staircase of junctions on the grid.
 FAIR = 150.
+ROUTING_ROUNDS, CROSSING_COST, FAILED_COST = 6, 1000., 2000.
 
 class Grid:
     """Grid nodes and every move between them: from a node entered in one direction to a
@@ -143,7 +146,7 @@ class Router:
         ends, end_cost = self.candidates(b, pb, relax)
         if a != b and b not in self.placed and a not in self.placed:
             ends_set = set(ends.tolist())
-            keep = np.array([s not in ends_set for s in starts])
+            keep = np.array([s not in ends_set for s in starts], dtype=bool)
             starts, start_cost = starts[keep], start_cost[keep]
         if not len(starts) or not len(ends):
             return None
@@ -316,9 +319,86 @@ def octilinear(net, base, strict=False, trips=None):
     from its junction. So neither can be cut short. Junctions and waypoints then settle back toward
     their places where that adds no bend (``settle``); ``trips``, walks of ``(edge, direction)``,
     say which lines continue through a junction, else lines sharing a family are taken to. Within
-    each edge, vertices keep their share of its length."""
-    spacing = SPACING
+    each edge, vertices keep their share of its length. The router retries up to six times,
+    prioritizing detoured pieces and later-routed edges at new crossings at least half a grid
+    spacing from a junction. It keeps the lowest-cost result and stops when neither remains,
+    even if some pieces still could not be routed."""
     base = even_out(net, fair(net, base))
+    plain_crossings = _crossings(net, base)
+    priority, best = {}, None
+    for _ in range(ROUTING_ROUNDS):
+        state = {}
+        X, failed = _octilinear_once(net, base, trips, priority, state)
+        detours = _detoured_jobs(state)
+        crossings = _open_crossings(net, X, plain_crossings)
+        cost = sum(detours.values())+CROSSING_COST*len(crossings)+FAILED_COST*failed
+        if best is None or cost < best[0]:
+            best = cost, X, failed
+        if not detours and not crossings:
+            break
+        for k in detours:
+            priority[k] = priority.get(k, 0)-1
+        rank = {k: i for i, k in enumerate(state["order"])}
+        by_edge = {}
+        for k, job in enumerate(state["jobs"]):
+            by_edge.setdefault(job[0], []).append(k)
+        for a, b in crossings:
+            candidates = [k for e in (a, b) for k in by_edge.get(e, ()) if k in rank]
+            if candidates:
+                late = max(candidates, key=rank.__getitem__)
+                priority[late] = priority.get(late, 0)-1
+    _, X, failed = best
+    if strict and failed:
+        raise RuntimeError(f"{failed} line-graph edges found no free grid path")
+    return X, failed
+
+
+def _crossings(net, X):
+    """Pairs of different network edges whose drawn paths cross."""
+    lines = [LineString(X[ids]) for ids in net.edges]
+    if len(lines) < 2:
+        return set()
+    a, b = STRtree(lines).query(lines, predicate="crosses")
+    return {(int(i), int(j)) for i, j in zip(a, b) if i < j}
+
+
+def _open_crossings(net, X, plain_crossings):
+    """New edge crossings at least half a grid spacing from every drawn junction."""
+    lines = [LineString(X[ids]) for ids in net.edges]
+    ends = sorted({int(v) for ids in net.edges for v in (ids[0], ids[-1])})
+    if len(lines) < 2 or not ends:
+        return set()
+    junctions = cKDTree(X[ends])
+    a, b = STRtree(lines).query(lines, predicate="crosses")
+    open_pairs = set()
+    for i, j in zip(a, b):
+        pair = int(i), int(j)
+        if pair[0] >= pair[1] or pair in plain_crossings:
+            continue
+        crossing = lines[pair[0]].intersection(lines[pair[1]])
+        points = crossing.geoms if hasattr(crossing, "geoms") else (crossing,)
+        if any(point.geom_type == "Point" and
+               junctions.query(point.coords[0])[0] >= .5*SPACING for point in points):
+            open_pairs.add(pair)
+    return open_pairs
+
+
+def _detoured_jobs(state):
+    """Jobs whose grid route is over twice their course and at least three spacings longer."""
+    found = {}
+    grid, paths = state["grid"], state["paths"]
+    for k, job in enumerate(state["jobs"]):
+        if k not in paths:
+            continue
+        course = float(np.linalg.norm(np.diff(state["base"][job[1]], axis=0), axis=1).sum())
+        drawn = float(np.linalg.norm(np.diff(grid.xy[paths[k]], axis=0), axis=1).sum())
+        if drawn > 2*course and drawn-course > 3*grid.spacing:
+            found[k] = drawn-course
+    return found
+
+
+def _octilinear_once(net, base, trips, priority, state):
+    spacing = SPACING
     ends = [(int(ids[0]), int(ids[-1])) for ids in net.edges]
     length = [float(np.linalg.norm(np.diff(base[ids], axis=0), axis=1).sum()) for ids in net.edges]
     parent = list(range(net.nodes))
@@ -371,7 +451,8 @@ def octilinear(net, base, strict=False, trips=None):
             jobs.append((e, piece, ra if k == 0 else int(piece[0]), rb if k == len(pieces)-1 else int(piece[-1]),
                          pa, pb))
     job_length = [np.linalg.norm(np.diff(base[job[1]], axis=0), axis=1).sum() for job in jobs]
-    order = sorted(range(len(jobs)), key=lambda k: (-len(net.groups[jobs[k][0]]), -job_length[k]))
+    order = sorted(range(len(jobs)), key=lambda k: (priority.get(k, 0), -len(net.groups[jobs[k][0]]),
+                                                     -job_length[k]))
     grid = Grid(base.min(axis=0), base.max(axis=0), spacing)
     router = Router(grid, held)
 
@@ -392,6 +473,7 @@ def octilinear(net, base, strict=False, trips=None):
     if SETTLE:
         truth = {**centre, **{w: base[w] for w in held}}
         settle(router, attempt, jobs, paths, order, base, truth, links(net, jobs, trips))
+    state.update(jobs=jobs, paths=paths, grid=grid, base=base, order=order)
     X = base.copy()
     node = {key: grid.xy[n] for key, n in router.placed.items()}
     for r, m in members.items():
@@ -408,8 +490,6 @@ def octilinear(net, base, strict=False, trips=None):
         P = np.vstack([X[ids[0]], *(grid.xy[paths[k]] if k in paths else []), X[ids[-1]]])
         keep = np.r_[True, np.linalg.norm(np.diff(P, axis=0), axis=1) > 1e-6]
         place(X, ids, base[ids], P[keep])
-    if strict and failed:
-        raise RuntimeError(f"{failed} line-graph edges found no free grid path")
     return X, failed
 
 
@@ -557,17 +637,19 @@ def faces(jobs, base, smallest=1e4):
     less than ``smallest`` are left out."""
     import networkx as nx
     G = nx.Graph()
+    # Nodes are (0, vertex) and (1, job): integers hash alike in every process, unlike strings, so
+    # ties between equal loops break the same way on every build.
     for k, (e, ids, a, b, pa, pb) in enumerate(jobs):
         w = float(np.linalg.norm(np.diff(base[ids], axis=0), axis=1).sum())/2
-        G.add_edge(("v", a), ("j", k), weight=w)
-        G.add_edge(("j", k), ("v", b), weight=w)
+        G.add_edge((0, a), (1, k), weight=w)
+        G.add_edge((1, k), (0, b), weight=w)
     rings = []
     for cycle in nx.minimum_cycle_basis(G, weight="weight"):
         H = G.subgraph(cycle)
         if any(d != 2 for _, d in H.degree()):
             continue
         order = [n for n, _ in nx.find_cycle(H)]
-        k = next(i for i, n in enumerate(order) if n[0] == "v")
+        k = next(i for i, n in enumerate(order) if n[0] == 0)
         order = order[k:]+order[:k]
         ring = [(order[i+1][1], 1 if jobs[order[i+1][1]][2] == order[i][1] else -1) for i in range(0, len(order), 2)]
         course = np.vstack([base[jobs[k][1]][::d] for k, d in ring])

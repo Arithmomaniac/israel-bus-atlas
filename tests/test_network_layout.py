@@ -8,14 +8,14 @@ from scripts.network_layout import (GAP, HEAD, OVERVIEW_GAP, OVERVIEW_STROKE, ST
                                     build_layout, city_chains, fit_field, layout_network)
 
 
-def solve(paths, strengths, ranks=None, stops=None):
+def solve(paths, strengths, ranks=None, stops=None, enlarge=1.):
     edges, trips = line_graph(paths, ranks or {k[0]: 0 for k in paths})
     net = Network(edges)
     walks = [trips[k] for k in paths]
     bounds = (*(net.raw.min(axis=0)-1500), *(net.raw.max(axis=0)+1500))
     if stops is None:
         stops = np.vstack([np.asarray(p)[::10] for p in paths.values()])
-    solved = {t: (X, warp) for t, X, warp, _ in layout_network(net, bounds, walks, strengths, stops)}
+    solved = {t: (X, warp) for _, t, X, warp, _ in layout_network(net, bounds, walks, strengths, stops, (enlarge,))}
     return net, {t: X for t, (X, _) in solved.items()}, {t: warp for t, (_, warp) in solved.items()}
 
 
@@ -36,8 +36,8 @@ class NetworkLayoutTests(unittest.TestCase):
         net = Network(edges)
         stops = np.vstack([np.asarray(p)[::20] for p in (street, near, far)])
         layout, _ = build_layout(edges, trips, (0, 0, 2400, 2200), stops, [range(len(edges))]*len(stops),
-                                 style="geography")
-        self.assertEqual((len(layout["levels"]), layout["style"]), (1, "geography"))
+                                 strengths=(0.,), enlargements=(0.,), grid=False)
+        self.assertEqual(len(layout["levels"]), 1)
         X = net.raw+np.frombuffer(base64.b64decode(layout["levels"][0]["vertices"]), "<i2").reshape(-1, 2)/4
         line = {tuple(groups): ids for ids, groups in zip(net.edges, net.groups)}
         # Nothing crowds the wiggly street, so nothing straightens it: at most the land it is on
@@ -60,14 +60,15 @@ class NetworkLayoutTests(unittest.TestCase):
             bounds = (*(net.raw.min(axis=0)-1500), *(net.raw.max(axis=0)+1500))
             stops = np.asarray(street[::20])
             return city_chains(net, skip), build_layout(edges, trips, bounds, stops, [range(len(edges))]*len(stops),
-                                                        skip=skip)[0]
+                                                        skip=skip, enlargements=(1.,), grid=False)[0]
 
         alone, plain = build({("A", "t"): street})
         chains, joined = build({("A", "t"): street, ("A", "o"): road}, [("A", "o")])
         # The road out splits the street where it leaves, but the city is solved with the street whole.
         self.assertEqual(len(chains), len(alone))
         self.assertEqual(len(chains[0][0]), 2)
-        self.assertEqual((joined["sample"], joined["straight"]), (plain["sample"], plain["straight"]))
+        self.assertEqual((joined["sample"], joined["presets"]["nyc"]["straight"]),
+                         (plain["sample"], plain["presets"]["nyc"]["straight"]))
         np.testing.assert_allclose(joined["reductions"], plain["reductions"], atol=.01)
 
     def test_wiggles_go_with_strength_and_lines_ride_the_background_at_zero(self):
@@ -161,21 +162,46 @@ class NetworkLayoutTests(unittest.TestCase):
         self.assertLess(moved[2, 0], -3)
         self.assertGreater(moved[3, 0], 3)
 
-    def test_a_neighbourhood_with_more_to_read_is_drawn_larger_than_a_sparse_suburb(self):
+    def test_only_enlargement_draws_a_neighbourhood_with_more_to_read_larger_than_a_sparse_suburb(self):
         # Like Manhattan on the Hertz map: two-family streets 220 m apart, whose overview lanes
         # cover only about a quarter of the land, grow relative to single-line streets 500 m apart.
         x = np.arange(0, 1201, 10.)
         dense = {(f"{i}{f}", "t"): [(400+s, 600+220*i) for s in x] for i in range(5) for f in "ab"}
         sparse = {(f"s{i}", "t"): [(3600+s, 600+500*i) for s in np.arange(0, 2401, 10.)] for i in range(5)}
         ranks = {**{f"{i}{f}": "ab".index(f) for i in range(5) for f in "ab"}, **{f"s{i}": 0 for i in range(5)}}
-        _, _, warp = solve({**dense, **sparse}, [0], ranks)
+        growth = {}
+        for enlarge in (0., 1.):
+            warp = solve({**dense, **sparse}, [0], ranks, enlarge=enlarge)[2][0]
 
-        def scale(a, b):
-            return np.linalg.norm(np.diff(warp[0](np.array([a, b])), axis=0))/np.linalg.norm(np.subtract(b, a))
-        across = scale([1000., 600.], [1000., 1480.])/scale([4800., 850.], [4800., 2350.])
-        along = scale([500., 1040.], [1500., 1040.])/scale([4300., 1600.], [5300., 1600.])
-        self.assertGreater(across, 1.2)
-        self.assertGreater(along, 1.2)
+            def scale(a, b, warp=warp):
+                return np.linalg.norm(np.diff(warp(np.array([a, b])), axis=0))/np.linalg.norm(np.subtract(b, a))
+            growth[enlarge] = (scale([1000., 600.], [1000., 1480.])/scale([4800., 850.], [4800., 2350.]),
+                               scale([500., 1040.], [1500., 1040.])/scale([4300., 1600.], [5300., 1600.]))
+        # Across the streets and along them; without enlargement, nothing needs the room.
+        np.testing.assert_allclose(growth[0.], 1, atol=.05)
+        self.assertGreater(min(growth[1.]), 1.2)
+
+    def test_the_build_lays_out_every_enlargement_and_strength_with_and_without_the_grid(self):
+        x = np.arange(0, 1601, 10.)
+        street = [tuple(p) for p in np.column_stack((x+200, 600+18*np.sin(2*np.pi*x/400)))]
+        corner = [(400., 900+s) for s in np.arange(0, 301, 10.)]+[(400+s, 1200.) for s in np.arange(10, 801, 10.)]
+        edges, trips = line_graph({("A", "t"): street, ("B", "t"): corner}, {"A": 0, "B": 1})
+        stops = np.vstack([np.asarray(p)[::20] for p in (street, corner)])
+        layout, report = build_layout(edges, trips, (0, 0, 2400, 1600), stops, [range(len(edges))]*len(stops),
+                                      strengths=(0., .5, 1.), enlargements=(0., 1.))
+        # Levels run through the strengths at each enlargement in turn, the grid's in the same order.
+        order = [(e, s) for e in (0., 1.) for s in (0., .5, 1.)]
+        self.assertEqual([(r["enlarge"], r["strength"], r["grid"]) for r in report],
+                         [(*k, False) for k in order]+[(*k, True) for k in order])
+        grid = layout["grid"]
+        self.assertEqual({k: len(v) for k, v in grid.items()}, dict.fromkeys(grid, len(order)))
+        self.assertEqual(len(layout["levels"]), len(order))
+        presets = layout["presets"]
+        self.assertEqual({k: (p["straight"], p["enlarge"], p["grid"]) for k, p in presets.items() if k != "nyc"},
+                         {"geography": (0., 0., False), "chicago": (.5, 1., True)})
+        self.assertEqual((presets["nyc"]["enlarge"], presets["nyc"]["grid"]), (1., False))
+        self.assertEqual(presets["chicago"]["reduction"], grid["reductions"][order.index((1., .5))])
+        self.assertGreater(min(grid["octilinear"]), .9)
 
     def test_background_field_follows_the_lines_and_keeps_the_frame(self):
         src = np.column_stack((np.arange(300., 901., 10.), np.full(61, 500.)))
