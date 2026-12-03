@@ -21,7 +21,7 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
 from scripts.cities import CITIES, DEFAULT, DEFAULT_STYLE, LIMITED_TRIPS, REAL_STOPS, STYLES, city_argument
-from scripts.corridors import city_section, classify_routes, load_approved_families, section_stops
+from scripts.corridors import city_section_with_offsets, classify_routes, load_approved_families, section_stops
 from scripts.map_layout import join_ends, line_graph
 from scripts.network_layout import Network, build_layout
 from scripts.road_spines import RoadSpines
@@ -34,8 +34,8 @@ MAIN_ROADS = {"trunk", "primary", "secondary", "tertiary", "trunk_link", "primar
 # distance of a bus line; a street name is shown this close to a bus line.
 PERIMETER, COVERED, LABELLED = 450., 6., 15.
 # A route leaving the city runs on along its own road, past its last stop in the city, until it is
-# ``BEYOND`` from the city's lines, near where the map's background ends, or at most ``ROAD`` along it.
-BEYOND, ROAD = 1000., 2000.
+# ``BEYOND`` from the city's lines, near where the map's background ends.
+BEYOND = 1000.
 # Streets and rail follow the lines (``network_layout.Pegs``) through points this far apart; a
 # street ending this close to another joins it. A place name follows up to this many points on
 # the nearest lines within this distance.
@@ -179,14 +179,21 @@ def landmark_kind(tags):
     return "shopping"
 
 
-def outward(line, at, forward, reach):
+def outward(line, at, forward, reach=None):
     """A route's shape ``line`` beyond distance ``at`` along it, running outwards from there for up
-    to ``reach``: forwards towards its end, or backwards towards its start. None if nothing is beyond."""
+    to ``reach`` if given: forwards towards its end, or backwards towards its start. None if nothing is beyond."""
+    reach = line.length if reach is None else reach
     part = substring(line, at, min(line.length, at+reach)) if forward else substring(line, max(0., at-reach), at)
     if part.geom_type != "LineString" or part.length < 1:
         return None
     coords = np.asarray(part.coords, dtype=float)
     return coords if forward else coords[::-1]
+
+
+def trace_outward(spines, coords, inbound):
+    """Snap an outward road in the direction its buses travel."""
+    traced = np.asarray(spines.trace(coords[::-1] if inbound else coords), dtype=float)
+    return traced[::-1] if inbound else traced
 
 
 def leave(coords, distance, frame):
@@ -361,13 +368,15 @@ def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
     local_routes = defaultdict(set)
     for row in local.itertuples(index=False):
         key = (row.short_name, row.rep_trip)
-        paths[key] = xy(city_section(shapes[row.route_id, row.direction_id], trips[row.rep_trip], row)).round(2)
+        shape = shapes[row.route_id, row.direction_id]
         if row.from_city or row.to_city:
-            whole = LineString(xy(shapes[row.route_id, row.direction_id]))
-            start = whole.project(Point(paths[key][0]))
-            end_at = min(whole.length, start+LineString(paths[key]).length)
-            beyond[key] = {"from": outward(whole, start, False, ROAD) if row.from_city else None,
-                           "to": outward(whole, end_at, True, ROAD) if row.to_city else None}
+            section, start, end_at = city_section_with_offsets(shape, trips[row.rep_trip], row)
+            paths[key] = xy(section).round(2)
+            whole = LineString(xy(shape))
+            beyond[key] = {"from": outward(whole, start, False) if row.from_city else None,
+                           "to": outward(whole, end_at, True) if row.to_city else None}
+        else:
+            paths[key] = xy(shape).round(2)
         stop_ids = list(section_stops(trips[row.rep_trip], row)["stop_id"])
         local_ids.update(stop_ids)
         for stop_id in stop_ids:
@@ -403,8 +412,6 @@ def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
     for key, ends in beyond.items():
         for end, coords in ends.items():
             if coords is not None:
-                if LineString(coords).length >= ROAD-1:
-                    capped.add((*key, end))
                 coords[0] = paths[key][-1 if end == "to" else 0]
                 ends[end], short = leave(coords, lambda q: city_lines.query(q)[0], BEYOND+150)
                 if short:
@@ -513,7 +520,7 @@ def build(processed, osm, families, site, city=DEFAULT, style=DEFAULT_STYLE):
         for end, coords in ends.items():
             if coords is None:
                 continue
-            traced = np.array(spines.trace(screen(coords)[::-1])[::-1], dtype=float)
+            traced = trace_outward(spines, screen(coords), end == "from")
             traced[0] = drawn_paths[key][-1 if end == "to" else 0]
             road, short = leave(traced, lambda q: near_city.query(q)[0], BEYOND)
             if len(road) > 1 and LineString(road).length > 1:

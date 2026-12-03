@@ -154,6 +154,11 @@ def city_section(coords, trip_stops, row):
     termini are there, else from its first to its last stop there."""
     if not row.from_city and not row.to_city:
         return coords
+    return city_section_with_offsets(coords, trip_stops, row)[0]
+
+
+def city_section_with_offsets(coords, trip_stops, row):
+    """The city section and its first and last distances along the trip's original shape."""
     line = LineString(np.column_stack(ITM.transform(*np.asarray(coords, dtype=float).T)))
     by_sequence = {int(float(s.stop_sequence)): s for s in trip_stops.itertuples(index=False)}
 
@@ -163,8 +168,9 @@ def city_section(coords, trip_stops, row):
         if along not in ("", None) and not pd.isna(along):
             return min(float(along), line.length)
         return line.project(Point(ITM.transform(float(stop.stop_lon), float(stop.stop_lat))))
-    part = substring(line, offset(row.section_first), offset(row.section_last))
-    return np.column_stack(ITM.transform(*np.asarray(part.coords).T, direction="INVERSE")).tolist()
+    start, end = offset(row.section_first), offset(row.section_last)
+    part = substring(line, start, end)
+    return np.column_stack(ITM.transform(*np.asarray(part.coords).T, direction="INVERSE")).tolist(), start, end
 
 
 def match_shape(shape, roads, interval=15, max_distance=30, tree=None, network=None):
