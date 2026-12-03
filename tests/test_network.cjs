@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {roundTrack, trackLength, drawTrip, transferView} = require("../scripts/atlas/network.js");
-const {terminusPosition} = require("../scripts/atlas/map.js");
+const {terminusPosition, layoutTermini, openLabelPosition, fittedView} = require("../scripts/atlas/map.js");
 
 test("a crowded terminus remains visible outside its eight neighbouring positions", () => {
   const anchor=[300,250], size=[120,50], viewport=[600,500];
@@ -12,11 +12,72 @@ test("a crowded terminus remains visible outside its eight neighbouring position
   assert.ok(y>=size[1]/2 && y<=viewport[1]-size[1]/2);
 });
 
+test("a crowded terminus can use a narrow gap on a phone", () => {
+  const blocked=(x,y)=>Math.abs(x-144)>4 || Math.abs(y-223)>4 ? 1 : 0;
+  const [x,y]=terminusPosition([160,200],[80,40],[320,440],()=>0,blocked);
+  assert.equal(blocked(x,y),0);
+});
+
+test("a terminus avoids an arrowhead even when all nearby positions cover it", () => {
+  const anchor=[300,250], onArrow=(x,y)=>Math.hypot(x-anchor[0],y-anchor[1])<80;
+  const [x,y]=terminusPosition(anchor,[120,50],[600,500],()=>0,()=>0,onArrow);
+  assert.equal(onArrow(x,y),false);
+});
+
+test("crowded termini are repacked before their badges obscure each other", () => {
+  const specs=Array.from({length:3},()=>({px:120,py:45,bw:110,bh:50}));
+  const placements=layoutTermini(specs,[240,90],[],()=>0,()=>false,1);
+  assert.ok(placements.every(p=>p.scale<1));
+  for(const [i,a] of placements.entries()) for(const b of placements.slice(i+1)) {
+    assert.ok(a.box[2]<=b.box[0] || b.box[2]<=a.box[0] || a.box[3]<=b.box[1] || b.box[3]<=a.box[1]);
+  }
+});
+
+test("a destination can use a free gap missed by nearby positions", () => {
+  const free=(x,y)=>Math.abs(x-183)<=3 && Math.abs(y-213)<=3;
+  const [x,y]=openLabelPosition([90,30],[375,543],(x,y)=>Math.hypot(x-183,y-213),free,()=>0,[183,213]);
+  assert.equal(free(x,y),true);
+});
+
+test("a crowded destination does not score every free screen position", () => {
+  let scores=0;
+  const found=openLabelPosition([90,30],[800,600],(x,y)=>Math.hypot(x-400,y-300),()=>true,()=>{scores++;return 1;},[400,300]);
+  assert.ok(found);
+  assert.ok(scores<=48);
+});
+
+test("a destination search on a large display generates nearby candidates lazily", () => {
+  let candidates=0;
+  const anchor=[3100,1750];
+  const found=openLabelPosition([90,30],[3840,2160],(x,y)=>{
+    candidates++; return Math.hypot(x-anchor[0],y-anchor[1]);
+  },()=>true,()=>0,anchor);
+  assert.ok(found);
+  assert.ok(candidates<2000,`Generated ${candidates} candidates`);
+});
+
+test("Fit keeps the network above the reserved bottom controls", () => {
+  const {x,y,scale}=fittedView([0,0,100,100],[200,200],40);
+  const top=(0-y)*scale+100, bottom=(100-y)*scale+100;
+  assert.ok(top>=0 && bottom<=160);
+  assert.equal(x,50);
+});
+
 test("a terminus uses the least obstructed position even when no free position exists", () => {
   const [x,y]=terminusPosition([150,100],[100,40],[300,200],()=>0,(x,y)=>x<100 ? 1 : 2);
   assert.ok(x<100);
   assert.ok(y>=20 && y<=180);
 });
+
+test("a crowded terminus does not score every screen position for line ink", () => {
+  let inkCalls=0;
+  const anchor=[960,540];
+  const blocked=(x,y)=>Math.hypot(x-anchor[0],y-anchor[1])<180 ? 1 : 0;
+  const [x,y]=terminusPosition(anchor,[120,50],[1920,1080],()=>{inkCalls++;return 0;},blocked);
+  assert.equal(blocked(x,y),0);
+  assert.ok(inkCalls<300, `Scored ${inkCalls} positions`);
+});
+
 // Two families share an L-shaped street of two edges that meet at a junction.
 const spec = {pitch: 6.5, stroke: 4.8, tolerance: 1, radius: 70};
 const half = (spec.pitch+spec.stroke)/2;
