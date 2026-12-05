@@ -97,6 +97,54 @@ class LayoutBrowserTests(unittest.TestCase):
                 expect(page.locator("#style")).to_have_value("chicago")
                 expect(page.locator("#grid")).to_be_checked()
 
+    def test_location_follows_the_loaded_grid_layout(self):
+        page = self.page
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.add_init_script("""Object.defineProperty(navigator, 'geolocation', {
+            configurable: true,
+            value: {getCurrentPosition(resolve) {
+                resolve({coords: {longitude: 35.045, latitude: 32.46, accuracy: 60}, timestamp: Date.now()});
+            }}
+        });""")
+        page.goto(f"{ATLAS}?city=harish&style=nyc")
+        expect(page.locator("#locate")).to_be_enabled()
+        page.locator("#locate").click()
+        expect(page.locator("#locate-status")).to_contain_text("You are about here")
+        expect(page.locator("#you .dot")).to_have_count(1)
+        ring = page.locator("#you .spread")
+        before = ring.get_attribute("points")
+        page.select_option("#style", "chicago")
+        expect(page.locator("#busy")).to_be_hidden()
+        expect(page.locator("#grid")).to_be_checked()
+        expect(ring).not_to_have_attribute("points", before)
+        expect(page.locator("#locate-status")).to_contain_text("You are about here")
+        self.assertEqual(errors, [])
+
+    def test_mobile_sheet_works_in_portrait_and_landscape(self):
+        page = self.page
+        for width, height in ((320, 700), (390, 844), (844, 390)):
+            with self.subTest(width=width, height=height):
+                page.set_viewport_size({"width": width, "height": height})
+                page.goto(f"{ATLAS}?city=harish")
+                expect(page.locator("#locate")).to_be_enabled()
+                expect(page.locator("#browse")).to_be_visible()
+                page.wait_for_function("document.querySelector('#scale small').textContent.length > 0")
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+                locate = page.locator("#locate").bounding_box()
+                scale = page.locator("#scale").bounding_box()
+                self.assertFalse(
+                    locate["x"] < scale["x"] + scale["width"] and scale["x"] < locate["x"] + locate["width"]
+                    and locate["y"] < scale["y"] + scale["height"] and scale["y"] < locate["y"] + locate["height"]
+                )
+                page.locator("#browse").click()
+                expect(page.locator("#guide")).to_have_attribute("data-sheet", "half")
+                page.locator("#sheet-size").click()
+                expect(page.locator("#guide")).to_have_attribute("data-sheet", "full")
+                page.keyboard.press("Escape")
+                expect(page.locator("#guide")).to_be_hidden()
+                expect(page.locator("#browse")).to_be_focused()
+
 
 if __name__ == "__main__":
     unittest.main()

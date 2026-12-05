@@ -239,12 +239,50 @@ function startAtlas(D, options={}) {
     if (text !== undefined) el.textContent = text;
     return el;
   };
-  const setDrawer = open => {
-    guide.classList.toggle("open", open);
-    $("browse").setAttribute("aria-expanded", String(open));
-    $("browse").textContent=open?"מפה · Show map":"קווים · Browse";
+  // The guide is a side panel, or on a phone a bottom sheet: closed, half the map or all of it.
+  const phone = () => matchMedia("(max-width:700px), (max-height:500px) and (orientation:landscape)").matches;
+  const tabs = [...guide.querySelectorAll("[role=tab]")];
+  function showTab(name, focus=false) {
+    for (const tab of tabs) {
+      const on = tab.id === "tab-"+name;
+      tab.setAttribute("aria-selected", String(on)); tab.tabIndex = on ? 0 : -1;
+      $(tab.getAttribute("aria-controls")).hidden = !on;
+      if (on && focus) tab.focus();
+    }
+  }
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => showTab(tab.id.slice(4));
+    tab.onkeydown = e => {
+      const step = {ArrowRight:1, ArrowLeft:-1, Home:-i, End:tabs.length-1-i}[e.key];
+      if (step === undefined) return;
+      e.preventDefault(); showTab(tabs[(i+step+tabs.length)%tabs.length].id.slice(4), true);
+    };
+  });
+  let sheetOpener = null;
+  function setSheet(state) {
+    guide.dataset.sheet = state;
+    $("browse").setAttribute("aria-expanded", String(state !== "closed"));
+    $("sheet-size").textContent = state === "full" ? "⤡" : "⤢";
+    $("sheet-size").setAttribute("aria-label", state === "full" ? "Shrink panel" : "Expand panel");
+    if (state === "closed" && sheetOpener && guide.contains(document.activeElement)) sheetOpener.focus();
+  }
+  const setDrawer = (open, tab="browse") => {
+    if (open) showTab(tab);
+    if (phone()) setSheet(open ? (guide.dataset.sheet === "full" ? "full" : "half") : "closed");
   };
-  $("browse").onclick = () => setDrawer(!guide.classList.contains("open"));
+  const openFrom = (opener, tab) => {
+    sheetOpener = opener; setDrawer(true, tab);
+    if (phone()) guide.querySelector("[aria-selected=true]").focus();
+  };
+  $("browse").onclick = () => { openFrom($("browse"), "browse"); };
+  $("key-entry").onclick = () => { openFrom($("key-entry"), "help"); if (!phone()) $("tab-help").focus(); };
+  $("sheet-close").onclick = () => setSheet("closed");
+  $("sheet-size").onclick = () => setSheet(guide.dataset.sheet === "full" ? "half" : "full");
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && phone() && guide.dataset.sheet !== "closed") {
+      e.preventDefault(); setSheet("closed");
+    }
+  });
   const inks = D.colors.map(color => {
     const [r,g,b] = color.slice(1).match(/../g).map(v => parseInt(v,16)/255)
       .map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4);
@@ -764,9 +802,11 @@ function startAtlas(D, options={}) {
     }
     emphasize();
     remember();
-    if(next && scroll && guide.classList.contains("open")) info.scrollIntoView({block:"nearest"});
+    if(next) showTab("browse");
+    if(next && scroll && !(phone() && guide.dataset.sheet==="closed")) info.scrollIntoView({block:"nearest"});
   }
   $("date").textContent=D.date;
+  if(D.geo?.source) $("boundary-date").textContent=` (city limits as of ${D.geo.source.timestamp.slice(0,10)})`;
   $("intro").textContent=`${D.numbers.length} routes · ${D.colors.length} corridor families. Choose routes to see them together, with their directions and trips; choose a route again to take it away.`;
   // The rules deciding what the map shows, from the build's own settings.
   const R=D.rules, day=new Date(D.date+"T12:00");
@@ -868,6 +908,75 @@ function startAtlas(D, options={}) {
     document.documentElement.dataset.theme=document.documentElement.dataset.theme==="dark"?"light":"dark";
     schedule();
   };
+
+  // Find me: the device's position, asked for on each click and never kept, placed through the
+  // build's mesh and then the shown layout, like any other point on the map. Only inside the city.
+  const youLayer=makeSvg("g",{id:"you"}); $("annotations").after(youLayer);
+  let you=null, asking=0;
+  const locateButton=$("locate"), status=$("locate-status");
+  function sayLocation(text, note, warn=false) {
+    const p=status.querySelector("p"); p.replaceChildren(text);
+    if(note) p.append(create("small",note));
+    status.classList.toggle("warn",warn); status.hidden=false;
+  }
+  function forget() {
+    asking++; you=null; status.hidden=true; locateButton.removeAttribute("aria-busy"); schedule();
+  }
+  status.querySelector(".dismiss").onclick=forget;
+  function drawYou() {
+    youLayer.replaceChildren();
+    if(!you) return;
+    const ring=you.ring.map(p=>pagePoint(...locate(p)).map(v=>v.toFixed(1)).join(","));
+    const [x,y]=pagePoint(...locate(you.p));
+    youLayer.append(makeSvg("polygon",{class:"spread",points:ring.join(" ")}),
+      makeSvg("circle",{class:"dot",cx:x.toFixed(1),cy:y.toFixed(1),r:7}));
+  }
+  function found(position) {
+    const {longitude,latitude,accuracy}=position.coords, geo=D.geo;
+    if (![longitude,latitude,accuracy,position.timestamp].every(Number.isFinite) || accuracy<0)
+      return sayLocation("The browser returned an invalid location.", "No position has been shown.", true);
+    const at=geoToMap(geo,longitude,latitude), meters=Math.round(accuracy);
+    if(!at) return sayLocation("The map couldn't place this location.", "Its geographic reference doesn't cover this point; no dot is shown.", true);
+    const away=ringsDistance(geo.boundary,...at), inCity=insideRings(geo.boundary,...at);
+    if(!inCity) {
+      const km=away==null ? null : Math.max(.1,Math.round(away/100)/10);
+      const note=away<accuracy ? "The reported accuracy reaches the city limit; a dot is shown only when the reported point is inside it." :
+        km===null ? "This map only shows riders inside the city limits." :
+        `About ${km} km beyond the city limits; the map shows you only inside them.`;
+      return sayLocation("You're outside "+D.rules.city.en+".",note,true);
+    }
+    const [x,y]=at;
+    if(x<0 || y<0 || x>D.w || y>D.h) return sayLocation(`You're in ${D.rules.city.en}, but beyond the area this map covers.`,undefined,true);
+    you={p:point(x,y), ring:Array.from({length:32},(_,i)=>{
+      const a=i/32*2*Math.PI; return point(x+accuracy*Math.cos(a),y+accuracy*Math.sin(a));
+    })};
+    const inset=phone() && guide.dataset.sheet!=="closed" ? guide.getBoundingClientRect().height : 0;
+    camera.s=Math.max(camera.s,camera.fit*3);
+    const [mx,my]=locate(you.p); camera.x=mx; camera.y=my+inset/2/camera.s; panLimit(); schedule();
+    const time=new Date(position.timestamp).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+    const notes=["Approximate: the map is redrawn for clarity, so your dot is placed among the streets and lines, not to scale."];
+    if(away<accuracy) notes.unshift("You may be near or beyond the city limits.");
+    if(accuracy>500) notes.unshift("Your device gave only a rough location.");
+    sayLocation(`You are about here (±${meters} m, at ${time}).`, notes.join(" "), away<accuracy || accuracy>500);
+  }
+  locateButton.onclick=()=>{
+    if(locateButton.getAttribute("aria-busy")==="true") return;
+    if(!D.geo?.boundary?.length) return sayLocation("Finding your location isn't available for this map.",undefined,true);
+    if(!("geolocation" in navigator)) return sayLocation("This browser can't share your location.",undefined,true);
+    if(!window.isSecureContext) return sayLocation("Finding your location needs the page to be opened over https.",undefined,true);
+    const token=++asking; you=null; schedule(); locateButton.setAttribute("aria-busy","true");
+    sayLocation("Finding your location…","Your position stays on this device; it isn't saved or sent anywhere.");
+    navigator.geolocation.getCurrentPosition(position=>{
+      if(token!==asking) return;
+      locateButton.removeAttribute("aria-busy"); found(position);
+    },error=>{
+      if(token!==asking) return;
+      locateButton.removeAttribute("aria-busy");
+      sayLocation({1:"Location permission was denied.",2:"Your location isn't available right now.",3:"Finding your location took too long."}[error.code] ||
+        "Your location couldn't be found.", error.code===1 ? "Allow location for this site in your browser's settings to use Find me." : "Try again in a moment.", true);
+    },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+  };
+  locateButton.disabled=false; locateButton.title="Show where you are, if you're in the city";
 
   const ctx=document.createElement("canvas").getContext("2d"), widths=new Map();
   function textWidth(text,size,weight) {
@@ -1417,6 +1526,7 @@ function startAtlas(D, options={}) {
     $("scale").firstElementChild.hidden=!trueScale;
     $("scale").lastElementChild.textContent=trueScale?`≈ ${meters>=1000?meters/1000+" km":meters+" m"}`:"לא לפי קנה מידה · Not to scale";
     annotations(detail);
+    drawYou();
   }
   new ResizeObserver(()=>{
     const {width:w,height:h}=svg.getBoundingClientRect();
@@ -1504,7 +1614,7 @@ function startAtlas(D, options={}) {
         if(target.dataset.stop)stopAt(target.dataset.stop,false,true);
         else if(target.dataset.destination)choose({destination:target.dataset.destination});
         else pickRoute(target.dataset.route,e);
-        if(matchMedia("(max-width:700px), (max-height:500px) and (orientation:landscape)").matches)setDrawer(true);
+        if(phone())setDrawer(true);
         $("info").scrollIntoView({block:"nearest"});
       }
     }

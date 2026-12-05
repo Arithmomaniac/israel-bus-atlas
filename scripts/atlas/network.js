@@ -350,6 +350,37 @@ function transferView(from, to, {x, y, s, w, h}, {near=8, soft=25, spread=.35}={
   const onScreen=Math.hypot(spread*w,spread*h)*Math.sqrt(6/9);
   return {x:centre[0], y:centre[1], s:wide>0 && isFinite(wide) ? onScreen/wide : s};
 }
+// A longitude and latitude on the map's undistorted plane, by the build's mesh of projected
+// points; null outside the mesh, which covers the city limits and the map with a margin.
+function geoToMap(geo, lon, lat) {
+  if(!geo || !Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(geo.step) || geo.step<=0 ||
+    !Number.isInteger(geo.nx) || geo.nx<2 || !Number.isInteger(geo.ny) || geo.ny<2 ||
+    !Array.isArray(geo.mesh) || geo.mesh.length<2*geo.nx*geo.ny) return null;
+  const gx=(lon-geo.lon)/geo.step, gy=(lat-geo.lat)/geo.step;
+  if(!(gx>-1e-9 && gy>-1e-9 && gx<geo.nx-1+1e-9 && gy<geo.ny-1+1e-9)) return null;
+  const i=Math.max(0,Math.min(geo.nx-2,Math.floor(gx))), j=Math.max(0,Math.min(geo.ny-2,Math.floor(gy))), u=gx-i, v=gy-j;
+  const m=geo.mesh, k=2*(j*geo.nx+i), r=k+2*geo.nx;
+  const at=a=>(1-v)*((1-u)*m[k+a]+u*m[k+a+2])+v*((1-u)*m[r+a]+u*m[r+a+2]);
+  return [at(0),at(1)];
+}
+// Whether a point is within rings given as flat [x,y,...] lists, holes included (even-odd).
+function insideRings(rings, x, y) {
+  let inside=false;
+  for(const ring of rings) for(let a=0,b=ring.length-2;a<ring.length;b=a,a+=2) {
+    const [x0,y0,x1,y1]=[ring[a],ring[a+1],ring[b],ring[b+1]];
+    if((y0>y)!==(y1>y) && x<(x1-x0)*(y-y0)/(y1-y0)+x0) inside=!inside;
+  }
+  return inside;
+}
+function ringsDistance(rings, x, y) {
+  let best=Infinity;
+  for(const ring of rings) for(let a=0,b=ring.length-2;a<ring.length;b=a,a+=2) {
+    const [ax,ay,bx,by]=[ring[b],ring[b+1],ring[a],ring[a+1]], dx=bx-ax, dy=by-ay;
+    const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1)));
+    best=Math.min(best,Math.hypot(x-ax-t*dx,y-ay-t*dy));
+  }
+  return best;
+}
 if(typeof module!=="undefined" && module.exports)
   module.exports={simplifyLine,roundTrack,trimTrack,offsetTrack,reverseTrack,trackEnds,trackLength,sampleTrack,
-    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip,transferView};
+    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip,transferView,geoToMap,insideRings,ringsDistance};

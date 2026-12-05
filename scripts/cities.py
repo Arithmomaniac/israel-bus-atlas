@@ -33,6 +33,8 @@ class City:
     route's stops in the city: a route calling only at its junctions passes the city by."""
     passing: tuple = ()
     """``highways`` in Hebrew and English, for the page's rules."""
+    boundary: int = 0
+    """The OpenStreetMap relation of the city's municipal boundary, for finding a rider on the map."""
 
     def contains(self, city, stop_name):
         return city == self.he or city in self.areas or stop_name in self.stops
@@ -52,6 +54,10 @@ class City:
     @property
     def families(self):
         return Path("config/families")/f"{self.slug}.csv"
+
+    @property
+    def boundary_file(self):
+        return Path("config/boundaries")/f"{self.slug}.geojson"
 
     @property
     def review(self):
@@ -77,12 +83,12 @@ DEFAULT_PRESET = "nyc"
 CITIES = {city.slug: city for city in (
     # The north industrial district (Har Tuv and the Nesher works) is part of Beit Shemesh here.
     City("beit-shemesh", "בית שמש", "Beit Shemesh", areas=("מפעלי נחם הר טוב",), stops=("איזור התעשיה נשר",),
-         major=("רמת בית שמש", "גבעת שרת"),
+         major=("רמת בית שמש", "גבעת שרת"), boundary=1379449,
          extent=("כולל אזור התעשייה הר טוב ותחנת אזור התעשייה נשר.",
                  "Including the Har Tuv industrial area and the Nesher industrial-zone stop.")),
-    City("harish", "חריש", "Harish"),
+    City("harish", "חריש", "Harish", boundary=1398023),
     # Intercity routes call at the Highway 85 junctions without serving the town.
-    City("karmiel", "כרמיאל", "Karmiel", highways=("85",),
+    City("karmiel", "כרמיאל", "Karmiel", highways=("85",), boundary=1387990,
          passing=("לא נספרות תחנות בכביש 85.", "Stops on Highway 85 do not count.")),
 )}
 DEFAULT = CITIES["beit-shemesh"]
