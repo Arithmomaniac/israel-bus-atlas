@@ -109,11 +109,14 @@ input,select {width:100%; border:1px solid var(--cp-border-strong); border-radiu
 .chips {display:flex; gap:4px; flex-wrap:wrap; align-items:center; margin:6px 0}
 details {margin-top:16px}
 summary {font-weight:650}
-#layout label,#bend-value {display:block; font-size:12px; margin:8px 0 4px}
+#layout label,#layout-value {display:block; font-size:12px; margin:8px 0 4px}
 #layout input {accent-color:var(--cp-accent)}
 #layout input[type=range] {padding:0}
-#bend-value {color:var(--cp-text-muted)}
-#nyc {padding:3px 7px; font-size:12px}
+#layout input[type=range]:disabled {opacity:.45}
+#layout #grid-pick {display:flex; align-items:center; gap:6px}
+#layout #grid-pick[hidden] {display:none}
+#grid-pick input {width:auto; margin:0}
+#layout-value {color:var(--cp-text-muted)}
 .keyrow {display:flex; align-items:center; gap:7px; margin:5px 0}
 .sample {display:inline-block; width:24px; border-top:2px dashed var(--cp-text-muted)}
 .sample.exit {width:24px; border-top:3px solid color-mix(in srgb,var(--cp-family-0) 45%,var(--cp-bg)); position:relative}

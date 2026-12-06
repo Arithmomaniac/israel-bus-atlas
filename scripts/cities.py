@@ -57,15 +57,21 @@ class City:
     def review(self):
         return Path("output")/self.slug
 
-    def map_file(self, style):
-        """This city's map in ``style``, relative to the page (``output/index.html``) that loads it."""
-        return Path("maps")/f"{self.slug}-{style}.js"
+    @property
+    def map_file(self):
+        """This city's map, relative to the page (``output/index.html``) that loads it."""
+        return Path("maps")/f"{self.slug}.js"
+
+    @property
+    def grid_file(self):
+        """Its octilinear layouts, which the page loads when the grid is first switched on."""
+        return Path("maps")/f"{self.slug}-grid.js"
 
 
-# Map styles: Hebrew and English names for the picker, from the truest to the most abstract.
-STYLES = {"geography": ("גאוגרפיה מקורית", "Actual geography"), "nyc": ("מפה בסגנון ניו יורק", "NYC-style map"),
-          "chicago": ("תרשים בסגנון שיקגו", "Chicago-style diagram")}
-DEFAULT_STYLE = "nyc"
+# Layout presets: Hebrew and English names for the picker, from the truest to the most abstract.
+PRESETS = {"geography": ("גאוגרפיה מקורית", "Actual geography"), "nyc": ("מפה בסגנון ניו יורק", "NYC-style map"),
+           "chicago": ("תרשים בסגנון שיקגו", "Chicago-style diagram")}
+DEFAULT_PRESET = "nyc"
 
 
 CITIES = {city.slug: city for city in (

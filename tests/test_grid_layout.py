@@ -1,8 +1,21 @@
+import os
+import subprocess
+import sys
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
-from scripts.grid_layout import SPACING, octilinear, octilinear_share, shoelace
+from scripts.grid_layout import (
+    SPACING,
+    Grid,
+    Router,
+    _open_crossings,
+    octilinear,
+    octilinear_share,
+    shoelace,
+)
 from scripts.map_layout import line_graph
 from scripts.network_layout import Network
 
@@ -27,6 +40,64 @@ def corridor(amplitude, wavelength=1000., length=5000.):
 
 
 class GridLayoutTests(unittest.TestCase):
+    def test_route_handles_an_empty_start_candidate_mask(self):
+        router = Router(Grid((0, 0), (100, 100), spacing=10))
+        router.candidates = lambda junction, point, relax=False: (
+            (np.array([], dtype=int), np.zeros(0)) if junction == 0 else
+            (np.array([0]), np.zeros(1)))
+        self.assertIsNone(router.route(0, 1, np.array([[0., 0.], [10., 10.]]), (0, 0), (10, 10)))
+
+    def test_does_not_retry_failed_jobs_without_detours_or_open_crossings(self):
+        net = Network([([(0., 0.), (1000., 0.)], ["A"]),
+                       ([(0., 100.), (1000., 100.)], ["B"])])
+        with patch.object(Router, "route", return_value=None) as route:
+            _, failed = octilinear(net, net.raw)
+        self.assertEqual(failed, 2)
+        self.assertEqual(route.call_count, 8)
+
+    def test_does_not_retry_crossings_between_edges_without_routing_jobs(self):
+        net = Network([([(0., 0.), (1000., 1000.)], ["A"]),
+                       ([(0., 1000.), (1000., 0.)], ["B"])])
+        points = net.raw + 10
+
+        def route(_net, _base, _trips, _priority, state):
+            state.update(order=[], jobs=[])
+            return points, 0
+
+        with (patch("scripts.grid_layout._octilinear_once", side_effect=route) as rounds,
+              patch("scripts.grid_layout._detoured_jobs", return_value={}),
+              patch("scripts.grid_layout._open_crossings", return_value={(0, 1)})):
+            result, failed = octilinear(net, net.raw)
+
+        self.assertEqual(rounds.call_count, 1)
+        self.assertEqual(failed, 0)
+        np.testing.assert_array_equal(result, points)
+
+    def test_prefers_a_feasible_round_over_a_cheaper_round_with_failed_edges(self):
+        net = Network([([(0., 0.), (1000., 100.)], ["A"])])
+        feasible, failed_points = net.raw + 10, net.raw + 20
+
+        def route(_net, _base, _trips, priority, state):
+            state.update(order=[0], jobs=[])
+            return (failed_points, 1) if priority else (feasible, 0)
+
+        with (patch("scripts.grid_layout._octilinear_once", side_effect=route) as rounds,
+              patch("scripts.grid_layout._detoured_jobs", side_effect=[{0: 3000.}, {}]),
+              patch("scripts.grid_layout._open_crossings", return_value=set())):
+            points, failed = octilinear(net, net.raw, strict=True)
+
+        self.assertEqual(rounds.call_count, 2)
+        self.assertEqual(failed, 0)
+        np.testing.assert_array_equal(points, feasible)
+
+    def test_only_crossings_away_from_junctions_are_retry_targets(self):
+        open_net = Network([([(-500., 0.), (500., 0.)], ["A"]),
+                            ([(0., -500.), (0., 500.)], ["B"])])
+        knot_net = Network([([(0., 0.), (1000., 0.)], ["A"]),
+                            ([(50., -500.), (50., 500.)], ["B"])])
+        self.assertEqual(_open_crossings(open_net, open_net.raw, set()), {(0, 1)})
+        self.assertEqual(_open_crossings(knot_net, knot_net.raw, set()), set())
+
     def test_branches_run_octilinear_and_apart(self):
         x = np.arange(0, 3001, 20.)
         trunk = np.column_stack((x, 25*np.sin(x/300)))
@@ -106,6 +177,22 @@ class GridLayoutTests(unittest.TestCase):
         ring = [net.edges[loop], net.edges[street][::-1] if net.edges[street][0] == a else net.edges[street]]
         drawn, real = (shoelace(np.vstack([P[ids] for ids in ring])) for P in (X, net.raw))
         self.assertGreater(drawn, .6*real)
+
+    def test_loops_do_not_depend_on_string_hashing(self):
+        # A lattice's equal squares tie, so which loops are chosen and where each ring starts must not
+        # follow Python's per-process string hashing, or rebuilding the same data routes differently.
+        script = """
+import numpy as np
+from scripts.grid_layout import faces
+base = np.array([(x, y) for y in range(0, 1501, 500) for x in range(0, 1501, 500)], float)
+pairs = [(i, i+1) for i in range(16) if i % 4 < 3]+[(i, i+4) for i in range(12)]
+jobs = [(e, np.array([a, b]), a, b, base[a], base[b]) for e, (a, b) in enumerate(pairs)]
+print([(ring, round(enclosed), round(perimeter)) for ring, enclosed, perimeter in faces(jobs, base)])
+"""
+        runs = {subprocess.run([sys.executable, "-c", script], check=True, capture_output=True, text=True,
+                               cwd=Path(__file__).parents[1], env={**os.environ, "PYTHONHASHSEED": seed}).stdout
+                for seed in ("0", "1", "2", "3", "4", "5")}
+        self.assertEqual(len(runs), 1, runs)
 
 if __name__ == "__main__":
     unittest.main()

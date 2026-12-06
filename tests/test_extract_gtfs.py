@@ -153,19 +153,29 @@ class ExtractTests(unittest.TestCase):
                 def handle_starttag(self, tag, attrs):
                     elements.append((tag, dict(attrs)))
 
-            # One page for every map: its query names the city and style, and it loads that map's file.
+            # One page for every map: its query names the city and the layout, and it loads that city's file.
             page = (site / "index.html").read_text(encoding="utf-8")
             config = json.loads(re.search(r'<script type="application/json" id="atlas-config">(.*?)</script>', page, re.S)[1])
             self.assertEqual([c["slug"] for c in config["cities"]], ["beit-shemesh", "harish", "karmiel"])
-            self.assertEqual([s["slug"] for s in config["styles"]], ["geography", "nyc", "chicago"])
-            self.assertEqual((config["city"], config["style"]), ("beit-shemesh", "nyc"))
+            self.assertEqual([s["slug"] for s in config["presets"]], ["geography", "nyc", "chicago"])
+            self.assertEqual((config["city"], config["preset"]), ("beit-shemesh", "nyc"))
             self.assertIn("openstreetmap.org/copyright", page)
 
+            def load(path, prefix):
+                script = (site / path).read_text(encoding="utf-8")
+                self.assertTrue(script.startswith(prefix))
+                return json.loads(script.removeprefix(prefix).rstrip().removesuffix(";"))
+
             def load_map():
-                script = (site / config["maps"]["beit-shemesh"]["nyc"]).read_text(encoding="utf-8")
-                self.assertTrue(script.startswith("window.atlasPage="))
-                return json.loads(script.removeprefix("window.atlasPage=").rstrip().removesuffix(";"))
+                return load(config["maps"]["beit-shemesh"]["map"], "window.atlasPage=")
             built = load_map()
+            # Every layout the controls blend between is in the map; the grid's, one per layout, beside it.
+            layout = built["data"]["layout"]
+            self.assertEqual(len(layout["levels"]), len(layout["strengths"])*len(layout["enlargements"]))
+            self.assertEqual(set(layout["presets"]), {"geography", "nyc", "chicago"})
+            grid = load(config["maps"]["beit-shemesh"]["grid"], "window.atlasGrid=")
+            self.assertEqual(len(grid["levels"]), len(layout["levels"]))
+            self.assertNotIn("grid", layout)
             elements = []
             MapElements().feed(built["svg"])
             self.assertEqual({a["data-stop"] for _, a in elements if "data-stop" in a}, {"s1", "s4", "s2"})
