@@ -1231,6 +1231,11 @@ function startAtlas(D, options={}) {
     picker.querySelector('[value="custom"]').hidden=Boolean(name);
     picker.value=name||"custom";
     if(view.grid&&!gridData) loadGrid();
+    else if(!view.grid&&gridScript) {
+      svg.style.visibility="";
+      gridBox.disabled=false;
+      say("");
+    }
     if(now) applyLayout();
     else if(!layoutFrame) layoutFrame=requestAnimationFrame(()=>{layoutFrame=0;applyLayout();});
   }
@@ -1240,19 +1245,28 @@ function startAtlas(D, options={}) {
       const g=window.atlasGrid;
       gridData={...g,levels:g.levels.map(readLevel)};
       svg.style.visibility="";
-      return setView({});
+      return;
     }
-    if(gridScript) return;
     say("טוען · Loading");
     gridBox.disabled=true;
+    if(gridScript) return;
     gridScript=Object.assign(document.createElement("script"),{src:options.grid});
-    gridScript.onload=()=>{gridBox.disabled=false;say("");loadGrid();};
-    gridScript.onerror=()=>{
+    const finish=loaded=>{
+      gridScript=null;
+      if(!view.grid) return;
+      gridBox.disabled=false;
+      if(loaded&&window.atlasGrid) {
+        say("");
+        setView({});
+        return;
+      }
       $("grid-pick").hidden=true; svg.style.visibility="";
       picker.querySelector('[value="chicago"]')?.remove(); gridOffered=false; setView({});
       rememberLayout();
       say("המפה לא נטענה · Could not load the grid layout",true);
     };
+    gridScript.onload=()=>finish(true);
+    gridScript.onerror=()=>finish(false);
     document.head.append(gridScript);
   }
   // The layout is kept in the query, after the city: a preset by name, any other by its settings.
@@ -1263,8 +1277,9 @@ function startAtlas(D, options={}) {
     else {q.delete("style");q.set("s",view.straight);q.set("e",view.enlarge);if(view.grid)q.set("grid","1");}
     history[how](null,"","?"+q+location.hash);
   }
-  bend.oninput=()=>{setView({straight:bend.value/1000});rememberLayout();};
-  enlarge.oninput=()=>{setView({enlarge:enlarge.value/1000});rememberLayout();};
+  bend.oninput=()=>setView({straight:bend.value/1000});
+  enlarge.oninput=()=>setView({enlarge:enlarge.value/1000});
+  bend.onchange=enlarge.onchange=()=>rememberLayout();
   gridBox.onchange=()=>{setView({grid:gridBox.checked});rememberLayout();};
   picker.onchange=()=>{
     if(!presets[picker.value]) return;
