@@ -55,6 +55,24 @@ class GridLayoutTests(unittest.TestCase):
         self.assertEqual(failed, 2)
         self.assertEqual(route.call_count, 8)
 
+    def test_does_not_retry_crossings_between_edges_without_routing_jobs(self):
+        net = Network([([(0., 0.), (1000., 1000.)], ["A"]),
+                       ([(0., 1000.), (1000., 0.)], ["B"])])
+        points = net.raw + 10
+
+        def route(_net, _base, _trips, _priority, state):
+            state.update(order=[], jobs=[])
+            return points, 0
+
+        with (patch("scripts.grid_layout._octilinear_once", side_effect=route) as rounds,
+              patch("scripts.grid_layout._detoured_jobs", return_value={}),
+              patch("scripts.grid_layout._open_crossings", return_value={(0, 1)})):
+            result, failed = octilinear(net, net.raw)
+
+        self.assertEqual(rounds.call_count, 1)
+        self.assertEqual(failed, 0)
+        np.testing.assert_array_equal(result, points)
+
     def test_prefers_a_feasible_round_over_a_cheaper_round_with_failed_edges(self):
         net = Network([([(0., 0.), (1000., 100.)], ["A"])])
         feasible, failed_points = net.raw + 10, net.raw + 20

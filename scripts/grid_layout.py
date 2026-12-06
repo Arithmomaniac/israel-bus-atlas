@@ -322,7 +322,7 @@ def octilinear(net, base, strict=False, trips=None):
     each edge, vertices keep their share of its length. The router retries up to six times,
     prioritizing detoured pieces and later-routed edges at new crossings at least half a grid
     spacing from a junction. It prefers fewer failed edges, then lower detour and crossing cost,
-    and stops when neither detours nor new crossings remain, even if some pieces failed."""
+    and stops when no detour or new crossing can change the routing priorities."""
     base = even_out(net, fair(net, base))
     plain_crossings = _crossings(net, base)
     priority, best = {}, None
@@ -336,6 +336,7 @@ def octilinear(net, base, strict=False, trips=None):
             best = score, X
         if not detours and not crossings:
             break
+        previous_priority = priority.copy()
         for k in detours:
             priority[k] = priority.get(k, 0)-1
         rank = {k: i for i, k in enumerate(state["order"])}
@@ -347,6 +348,8 @@ def octilinear(net, base, strict=False, trips=None):
             if candidates:
                 late = max(candidates, key=rank.__getitem__)
                 priority[late] = priority.get(late, 0)-1
+        if priority == previous_priority:
+            break
     (failed, _), X = best
     if strict and failed:
         raise RuntimeError(f"{failed} line-graph edges found no free grid path")
