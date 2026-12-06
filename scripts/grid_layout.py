@@ -70,7 +70,7 @@ BAND, SMOOTH, FLOOR, CAP, POWER, EVEN = 50., 300., .25, 3., .5, .9
 # Before that, wiggles shorter than about this many map units are faired out of the lines, so a
 # winding street does not become a staircase of junctions on the grid.
 FAIR = 150.
-ROUTING_ROUNDS, CROSSING_COST, FAILED_COST = 6, 1000., 2000.
+ROUTING_ROUNDS, CROSSING_COST = 6, 1000.
 
 class Grid:
     """Grid nodes and every move between them: from a node entered in one direction to a
@@ -321,8 +321,8 @@ def octilinear(net, base, strict=False, trips=None):
     say which lines continue through a junction, else lines sharing a family are taken to. Within
     each edge, vertices keep their share of its length. The router retries up to six times,
     prioritizing detoured pieces and later-routed edges at new crossings at least half a grid
-    spacing from a junction. It keeps the lowest-cost result and stops when neither remains,
-    even if some pieces still could not be routed."""
+    spacing from a junction. It prefers fewer failed edges, then lower detour and crossing cost,
+    and stops when neither detours nor new crossings remain, even if some pieces failed."""
     base = even_out(net, fair(net, base))
     plain_crossings = _crossings(net, base)
     priority, best = {}, None
@@ -331,9 +331,9 @@ def octilinear(net, base, strict=False, trips=None):
         X, failed = _octilinear_once(net, base, trips, priority, state)
         detours = _detoured_jobs(state)
         crossings = _open_crossings(net, X, plain_crossings)
-        cost = sum(detours.values())+CROSSING_COST*len(crossings)+FAILED_COST*failed
-        if best is None or cost < best[0]:
-            best = cost, X, failed
+        score = failed, sum(detours.values())+CROSSING_COST*len(crossings)
+        if best is None or score < best[0]:
+            best = score, X
         if not detours and not crossings:
             break
         for k in detours:
@@ -347,7 +347,7 @@ def octilinear(net, base, strict=False, trips=None):
             if candidates:
                 late = max(candidates, key=rank.__getitem__)
                 priority[late] = priority.get(late, 0)-1
-    _, X, failed = best
+    (failed, _), X = best
     if strict and failed:
         raise RuntimeError(f"{failed} line-graph edges found no free grid path")
     return X, failed
