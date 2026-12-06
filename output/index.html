@@ -181,8 +181,10 @@ summary {font-weight:650}
 #annotations .leader {stroke:var(--cp-text-soft); stroke-width:.8}
 #annotations .badge-text {stroke:none; fill:var(--ink); font-weight:750}
 #annotations .limited-bullet .badge-text {fill:var(--cp-text)}
-#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round; pointer-events:stroke}
-#annotations .exit-head {fill:var(--line); pointer-events:visiblePainted}
+#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round; pointer-events:none}
+#annotations .exit-head {fill:var(--line); pointer-events:none}
+#annotations [data-kind="exit"][data-destination] .exit-lane {pointer-events:stroke}
+#annotations [data-kind="exit"][data-destination] .exit-head {pointer-events:visiblePainted}
 #annotations .exit-halo {stroke:var(--cp-bg); fill:none; stroke-linejoin:round; pointer-events:none}
 #annotations .exit-hit {stroke:transparent; fill:none; pointer-events:stroke}
 #annotations .exit-leader {stroke:var(--cp-text-soft); stroke-width:1; pointer-events:none}
@@ -229,6 +231,14 @@ footer span:first-child {margin-right:auto}
   #tools {left:auto; right:8px; transform:none}
   .map-heading {display:none}
   footer {font-size:9px; gap:4px; padding-inline:5px}
+}
+@media(max-height:500px) and (orientation:landscape) {
+  header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px; padding-block:4px}
+  .mark {grid-row:1/3}
+  header > div:not(.mark) {grid-column:2/4}
+  #city {grid-column:2; width:100%; max-width:none; margin:0}
+  #style {grid-column:3; width:100%; max-width:none}
+  .subtitle {display:none}
 }
 @media(max-width:400px) {
   header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px}
@@ -683,10 +693,9 @@ function terminusPosition([px,py],[bw,bh],[w,h],ink,overlap,onHead=()=>false) {
 }
 
 function layoutTermini(specs,[w,h],used,ink,onHead,baseScale) {
-  const reserved=used.length, scales=[baseScale,...[.85,.75,.72].filter(s=>s<baseScale)];
+  const reserved=used.length, scales=[baseScale,...[.85,.75,.72,.65,.6].filter(s=>s<baseScale)];
   // A centered layout can trap later badges even when a shifted compact layout fits.
-  const trials=[...scales.map(scale=>({scale,shift:0})),
-    ...[-.5,.5].map(shift=>({scale:scales.at(-1),shift}))];
+  const trials=scales.flatMap(scale=>[{scale,shift:0},...[-.5,.5].map(shift=>({scale,shift}))]);
   let best, least=Infinity;
   for(const {scale,shift} of trials) {
     used.length=reserved;
@@ -714,10 +723,10 @@ function layoutTermini(specs,[w,h],used,ink,onHead,baseScale) {
   return best;
 }
 
-function openLabelPosition([ww,hh],[w,h],distance,free,priority,[ax]) {
-  const x0=ww/2+6, y0=hh/2+6, columns=Math.floor((w-ww/2-6-x0)/6)+1;
+function openLabelPosition([ww,hh],[w,h],distance,free,priority,[ax],maxDistance=320,step=6) {
+  const x0=ww/2+6, y0=hh/2+6, columns=Math.floor((w-ww/2-6-x0)/step)+1;
   if(columns<=0) return;
-  const center=Math.max(0,Math.min(columns-1,Math.round((ax-x0)/6))), heap=[];
+  const center=Math.max(0,Math.min(columns-1,Math.round((ax-x0)/step))), heap=[];
   const before=(a,b)=>a.d-b.d || a.y-b.y || a.i-b.i;
   const push=p=>{
     let i=heap.push(p)-1;
@@ -743,22 +752,23 @@ function openLabelPosition([ww,hh],[w,h],distance,free,priority,[ax]) {
     return first;
   };
   // Within a row, distance to the destination grows away from its x-coordinate.
-  for(let y=y0;y<=h-hh/2-6;y+=6) {
-    const x=x0+center*6;
+  for(let y=y0;y<=h-hh/2-6;y+=step) {
+    const x=x0+center*step;
     push({i:center,y,d:distance(x,y),left:center-1,right:center+1});
   }
-  let best, bestRank=Infinity, checked=0;
+  let best, bestRank=Infinity;
   while(heap.length) {
-    const row=pop(), x=x0+row.i*6, {y}=row;
+    const row=pop(), x=x0+row.i*step, {y}=row;
+    if(row.d>maxDistance) break;
     if(free(x,y)) {
       const rank=priority(x,y);
       if(rank<bestRank) {
         best=[x,y]; bestRank=rank;
       }
-      if(!rank || ++checked>=48) break;
+      if(!rank) break;
     }
-    const dl=row.left>=0?distance(x0+row.left*6,y):Infinity;
-    const dr=row.right<columns?distance(x0+row.right*6,y):Infinity;
+    const dl=row.left>=0?distance(x0+row.left*step,y):Infinity;
+    const dr=row.right<columns?distance(x0+row.right*step,y):Infinity;
     if(dl===Infinity && dr===Infinity) continue;
     const i=dl<=dr?row.left--:row.right++;
     push({...row,i,d:Math.min(dl,dr)});
@@ -771,7 +781,107 @@ function fittedView([x0,y0,x1,y1],[w,h],bottom) {
   return {x:(x0+x1)/2,y:(y0+y1)/2+bottom/(2*scale),scale};
 }
 
-if(typeof module!=="undefined" && module.exports) module.exports={terminusPosition,layoutTermini,openLabelPosition,fittedView};
+function exitTangent(points) {
+  for(let i=points.length-1;i>0;i--) {
+    const dx=points[i][0]-points[i-1][0],dy=points[i][1]-points[i-1][1],length=Math.hypot(dx,dy);
+    if(length>=1e-6) return [dx/length,dy/length];
+  }
+  return [0,0];
+}
+
+function arrowheadPoints(tail,[ux,uy],length,wing,arriving) {
+  const normal=[-uy,ux], local=(x,v)=>[tail[0]-ux*x+normal[0]*v,tail[1]-uy*x+normal[1]*v];
+  return arriving ? [local(0,0),local(0,-wing),local(length,0),local(0,wing)] :
+    [local(0,0),local(length,-wing),local(length,wing)];
+}
+
+function polygonsOverlap(a,b) {
+  for(const [p,q] of [[a,b],[b,a]]) for(let i=0;i<p.length;i++) {
+    const u=p[i],v=p[(i+1)%p.length],axis=[v[1]-u[1],u[0]-v[0]];
+    if(!axis[0]&&!axis[1]) continue;
+    const project=poly=>poly.map(x=>x[0]*axis[0]+x[1]*axis[1]);
+    const ap=project(p),bp=project(q),amin=Math.min(...ap),amax=Math.max(...ap),bmin=Math.min(...bp),bmax=Math.max(...bp);
+    if(amax<=bmin || bmax<=amin) return false;
+  }
+  return true;
+}
+
+function polygonIntersectionArea(subject,clip) {
+  const signedArea=points=>points.reduce((sum,p,i)=>{
+    const q=points[(i+1)%points.length];
+    return sum+p[0]*q[1]-q[0]*p[1];
+  },0)/2;
+  const orientation=Math.sign(signedArea(clip))||1;
+  let output=subject;
+  for(let i=0;i<clip.length&&output.length;i++) {
+    const a=clip[i],b=clip[(i+1)%clip.length],dx=b[0]-a[0],dy=b[1]-a[1],input=output;
+    output=[];
+    const side=p=>orientation*(dx*(p[1]-a[1])-dy*(p[0]-a[0]));
+    for(let j=0;j<input.length;j++) {
+      const current=input[j],previous=input[(j+input.length-1)%input.length];
+      const c=side(current),p=side(previous),currentInside=c>=-1e-9,previousInside=p>=-1e-9;
+      if(currentInside!==previousInside) {
+        const t=p/(p-c);
+        output.push([previous[0]+(current[0]-previous[0])*t,previous[1]+(current[1]-previous[1])*t]);
+      }
+      if(currentInside) output.push(current);
+    }
+  }
+  return output.length<3?0:Math.abs(signedArea(output));
+}
+
+function chooseExitDirection(tail,preferred,fallback,length,wing,arriving,previous=[],alternatives=[]) {
+  const overlap=direction=>{
+    const points=arrowheadPoints(tail,direction,length,wing,arriving);
+    return previous.reduce((total,other)=>total+polygonIntersectionArea(points,other),0);
+  };
+  let chosen=preferred, least=overlap(preferred), alignment=preferred[0]*preferred[0]+preferred[1]*preferred[1];
+  for(const direction of [fallback,...alternatives]) {
+    const area=overlap(direction), dot=direction[0]*preferred[0]+direction[1]*preferred[1];
+    if(area<least-1e-8 || Math.abs(area-least)<=1e-8&&dot>alignment) {
+      chosen=direction;least=area;alignment=dot;
+    }
+  }
+  return chosen;
+}
+
+function chooseExitPlacement(center,preferred,fallback,length,wing,arriving,previous=[],alternatives=[]) {
+  if(!previous.length) {
+    const direction=chooseExitDirection(center,preferred,fallback,length,wing,arriving,[],alternatives);
+    return {tail:center,direction,points:arrowheadPoints(center,direction,length,wing,arriving),area:0,
+      alignment:direction[0]*preferred[0]+direction[1]*preferred[1],offset:0};
+  }
+  const normal=[-preferred[1],preferred[0]], maxOffset=Math.ceil(2*wing+4);
+  const offsets=[0];
+  for(let distance=2;distance<=maxOffset;distance+=2) offsets.push(-distance,distance);
+  let best;
+  for(const offset of offsets) {
+    const tail=[center[0]+normal[0]*offset,center[1]+normal[1]*offset];
+    const direction=chooseExitDirection(tail,preferred,fallback,length,wing,arriving,previous,alternatives);
+    const points=arrowheadPoints(tail,direction,length,wing,arriving);
+    const area=previous.reduce((total,other)=>total+polygonIntersectionArea(points,other),0);
+    const alignment=direction[0]*preferred[0]+direction[1]*preferred[1];
+    if(!best || area<best.area-1e-8 ||
+      Math.abs(area-best.area)<=1e-8&&(alignment>best.alignment+1e-8 ||
+        Math.abs(alignment-best.alignment)<=1e-8&&Math.abs(offset)<Math.abs(best.offset))) {
+      best={tail,direction,points,area,alignment,offset};
+    }
+  }
+  return best;
+}
+
+function exitDestination(shown) {
+  const destinations=new Set(shown.map(l=>l.he));
+  return destinations.size===1?destinations.values().next().value:null;
+}
+
+function exitRoutes(routes,chosenRoutes) {
+  return chosenRoutes.size?routes.filter(n=>chosenRoutes.has(n)):routes;
+}
+
+if(typeof module!=="undefined" && module.exports)
+  module.exports={terminusPosition,layoutTermini,openLabelPosition,fittedView,exitTangent,arrowheadPoints,
+    chooseExitDirection,chooseExitPlacement,polygonIntersectionArea,exitDestination,exitRoutes};
 
 // Draws one map from its data, ``D``: called by loader.js once the map's data file has loaded.
 function startAtlas(D) {
@@ -1383,10 +1493,26 @@ function startAtlas(D) {
     stopLink={id,detail,point};return point;
   }
   function annotations(detail) {
-    const {w,h,s}=camera, frag=document.createDocumentFragment(), used=[], exitArrows=[], named=new Map();
+    const {w,h,s}=camera, compactLabels=h<360&&w>h*1.35, frag=document.createDocumentFragment(), used=[], controlBoxes=[],
+      routeHitBoxes=[], nameHitBoxes=[], exitArrows=[], named=new Map();
+    const textMeasure=makeSvg("g",{visibility:"hidden","aria-hidden":"true","pointer-events":"none","text-anchor":"middle"});
+    $("annotations").append(textMeasure);
+    const measureTextBounds=lines=>{
+      textMeasure.replaceChildren(...lines);
+      const boxes=lines.map(line=>{
+        const {x,y,width,height}=line.getBBox();
+        return [x,y,x+width,y+height];
+      });
+      return [
+        Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),
+        Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3]))
+      ];
+    };
     // Exit arrows reserve their own shape, the shaft and the curves into it, as segments with a
     // half-width, not their bounding boxes: a diagonal arrow's box would fill the space by its head.
     const overlaps=(r,b)=>r[0]<b[2]&&r[2]>b[0]&&r[1]<b[3]&&r[3]>b[1];
+    const overlapArea=(r,b)=>Math.max(0,Math.min(r[2],b[2])-Math.max(r[0],b[0]))*
+      Math.max(0,Math.min(r[3],b[3])-Math.max(r[1],b[1]));
     const ptSeg=(p,a,b)=>{
       const dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1)));
       return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);
@@ -1415,8 +1541,10 @@ function startAtlas(D) {
     }
     const bounds=svg.getBoundingClientRect();
     for (const id of ["tools","scale","north","browse"]) {
-      const b=$(id).getBoundingClientRect();
-      if (b.width) used.push([b.left-bounds.left-3,b.top-bounds.top-3,b.right-bounds.left+3,b.bottom-bounds.top+3]);
+      const el=$(id),b=el.getBoundingClientRect();
+      if(el.hidden || getComputedStyle(el).display==="none" || !b.width || !b.height) continue;
+      const box=[b.left-bounds.left-4,b.top-bounds.top-4,b.right-bounds.left+4,b.bottom-bounds.top+4];
+      controlBoxes.push(box); used.push(box);
     }
     const header=document.querySelector(".map-heading").getBoundingClientRect();
     if(header.width) used.push([0,0,header.right-bounds.left+3,header.bottom-bounds.top+3]);
@@ -1474,29 +1602,36 @@ function startAtlas(D) {
     }
     // A terminus, as on the official city maps: the place its routes' headsigns name, over the
     // numbers of the routes ending there, beside the stop and as clear of the lines as it can be.
-    const badges=[], labelScale=w<350 && h<550 ? (h<400?.72:.75) : w<400 && h<550 ? .85 : 1;
+    const badges=[], labelScale=w<350 && h<550 ? (h<400?.72:.75) : w<400 && h<550 ? .85 : 1,
+      exitLabelScale=compactLabels&&w>=350&&w<450?.9:labelScale;
     function terminusSpec(l) {
       const routes=selection?.routes || picked ? l.routes.filter(n=>selectedNumbers.includes(n)) : selection ? [] : l.routes;
       if(!routes.length) return;
       const [px,py]=pagePoint(l.x,l.y);
       if(px<-80||py<-80||px>w+80||py>h+80) return;
-      const english=l.en||"", tw=Math.max(textWidth(l.he,12,700),textWidth(english,10,600))+12, th=english?28:18;
+      const compactBadge=compactLabels&&w>=450, nameSize=compactBadge?10:12, pitch=compactBadge?14:17,
+        routeRadius=compactBadge?6.2:7.8, routeSize=compactBadge?7:9;
+      const english=compactLabels?"":l.en||"", tw=Math.max(textWidth(l.he,nameSize,700),textWidth(english,10,600))+12,
+        th=english?28:compactBadge?15:18;
       const per=Math.min(routes.length,Math.max(4,Math.ceil(Math.sqrt(2*routes.length)))), rows=Math.ceil(routes.length/per);
-      const bw=Math.max(tw,per*17), bh=th+3+rows*17;
-      return {l,routes,px,py,english,tw,th,per,bw,bh};
+      const bw=Math.max(tw,per*pitch), bh=th+3+rows*pitch;
+      return {l,routes,px,py,english,tw,th,per,pitch,routeRadius,routeSize,nameSize,bw,bh};
     }
     function terminusBadge(spec, layer) {
-      const {l,routes,px,py,english,tw,th,per,bw,bh,scale,x,y}=spec;
+      const {l,routes,px,py,english,tw,th,per,pitch,routeRadius,routeSize,nameSize,bw,bh,scale,x,y}=spec;
       const top=-bh/(2*scale), g=makeSvg("g",{transform:`translate(${x} ${y}) scale(${scale})`,"data-kind":"terminus"});
       const name=makeSvg("g",{"data-stop":l.stop,class:"terminus-name"});
       name.append(makeSvg("rect",{x:-tw/2,y:top,width:tw,height:th,rx:5}),
-        makeSvg("text",{y:top+13,"font-size":12,"font-weight":700,direction:"rtl","text-anchor":"middle"},l.he));
+        makeSvg("text",{y:top+nameSize+1,"font-size":nameSize,"font-weight":700,direction:"rtl","text-anchor":"middle"},l.he));
       if(english) name.append(makeSvg("text",{y:top+24.5,"font-size":10,"font-weight":600,"text-anchor":"middle",class:"sub"},english));
+      nameHitBoxes.push([x-tw*scale/2,y+top*scale,x+tw*scale/2,y+(top+th)*scale]);
       g.append(name);
       routes.forEach((n,i)=>{
         const row=Math.floor(i/per), inRow=Math.min(per,routes.length-row*per);
-        const cx=(i%per-(inRow-1)/2)*17, cy=top+th+3+row*17+8.5;
-        g.append(svgBullet(n,cx,cy,7.8,n.length>2?7.4:9));
+        const cx=(i%per-(inRow-1)/2)*pitch, cy=top+th+3+row*pitch+pitch/2;
+        const hitRadius=routeRadius*scale+1, hitX=x+cx*scale, hitY=y+cy*scale;
+        routeHitBoxes.push([hitX-hitRadius,hitY-hitRadius,hitX+hitRadius,hitY+hitRadius]);
+        g.append(svgBullet(n,cx,cy,routeRadius,n.length>2?routeSize-.8:routeSize));
       });
       const ex=Math.max(x-bw/2,Math.min(x+bw/2,px)), ey=Math.max(y-bh/2,Math.min(y+bh/2,py));
       layer.append(makeSvg("line",{x1:px,y1:py,x2:ex,y2:ey,class:"terminus-leader"}),g);
@@ -1575,28 +1710,37 @@ function startAtlas(D) {
       const spec=graphs[detail?"detail":"overview"].spec, level=detail?0:1;
       const width=Math.max(2,spec.stroke*s), pitch=Math.max(width+1,spec.pitch*s);
       const unit=v=>{const n=Math.hypot(...v)||1;return [v[0]/n,v[1]/n];};
+      const oldTangent=pts=>{
+        const E=pts.at(-1);let k=pts.length-2;
+        while(k>0 && Math.hypot(pts[k][0]-E[0],pts[k][1]-E[1])<Math.max(30,6*width)) k--;
+        return unit([E[0]-pts[k][0],E[1]-pts[k][1]]);
+      };
       // Each colour's lane where its road leaves the map, heading the way it runs over its last stretch.
       const lanes=new Map();
       for(const l of shown) for(const [id,end] of l.trips){
         const t=tripById.get(id), P=t?.layers[level].out?.[end];
         if(!P || P.length<2 || (chosenRoutes.size && !chosenRoutes.has(t.route))) continue;
         const pts=P.map(p=>pagePoint(...p)), E=pts.at(-1);
-        let k=pts.length-2;
-        while(k>0 && Math.hypot(pts[k][0]-E[0],pts[k][1]-E[1])<Math.max(30,6*width)) k--;
-        const lane=lanes.get(t.group) || {group:t.group,E,T:unit([E[0]-pts[k][0],E[1]-pts[k][1]]),pts,routes:new Set()};
+        const lane=lanes.get(t.group) || {group:t.group,E,T:exitTangent(pts),oldT:oldTangent(pts),pts,routes:new Set()};
         lane.routes.add(t.route); lanes.set(t.group,lane);
       }
       const seen=([x,y],m=0)=>x>=-m&&y>=-m&&x<=w+m&&y<=h+m;
       if(!lanes.size || ![...lanes.values()].some(lane=>lane.pts.some(p=>seen(p,40)))) return;
       const stripes=[...lanes.values()];
       const C=[0,1].map(i=>stripes.reduce((sum,lane)=>sum+lane.E[i],0)/stripes.length);
-      const [ux,uy]=unit([0,1].map(i=>stripes.reduce((sum,lane)=>sum+lane.T[i],0))), normal=[-uy,ux];
+      const preferred=unit([0,1].map(i=>stripes.reduce((sum,lane)=>sum+lane.T[i],0)));
+      const fallback=unit([0,1].map(i=>stripes.reduce((sum,lane)=>sum+lane.oldT[i],0)));
+      const half=(stripes.length-1)/2*pitch+width/2, wing=half+Math.max(compactLabels?1:3,width/2),
+        head=Math.max(compactLabels?7:10,1.6*wing);
+      const alternatives=stripes.flatMap(lane=>[lane.T,lane.oldT]);
+      const {tail,direction,points}=chooseExitPlacement(C,preferred,fallback,head,wing,arriving,
+        exitArrows.map(a=>a.points),alternatives);
+      const [ux,uy]=direction, normal=[-uy,ux];
       // The stripes keep their places across the bundle, a lane apart.
       stripes.sort((p,q)=>((p.E[0]-C[0])*normal[0]+(p.E[1]-C[1])*normal[1])-((q.E[0]-C[0])*normal[0]+(q.E[1]-C[1])*normal[1]));
       stripes.forEach((lane,i)=>lane.o=(i-(stripes.length-1)/2)*pitch);
-      const half=(stripes.length-1)/2*pitch+width/2, tail=C;
-      const wing=half+Math.max(3,width/2), head=Math.max(10,1.6*wing);
       const arrow={caps:[]};
+      arrow.points=points;
       const pad=wing+2, shaft={a:[tail[0]-ux*head,tail[1]-uy*head],b:tail,r:pad};
       arrow.head={...shaft,r:Math.max(pad,8)};
       const {a,b,r}=arrow.head;
@@ -1630,7 +1774,8 @@ function startAtlas(D) {
       };
       arrow.out=clearOf(tail,wing+4);
       exitArrows.push(arrow);
-      const g=makeSvg("g",{"data-kind":"exit","data-destination":shown.map(l=>l.he).join("|")});
+      const destination=exitDestination(shown);
+      const g=makeSvg("g",{"data-kind":"exit",...(destination?{"data-destination":destination}:{})});
       return ()=>{
         const names=[];
         for(const l of shown){
@@ -1641,12 +1786,10 @@ function startAtlas(D) {
         }
         const {tip}=arrow, butt=[tip[0]-ux*(head-.5),tip[1]-uy*(head-.5)];
         const at=(p,o)=>`${(p[0]+o*normal[0]).toFixed(1)},${(p[1]+o*normal[1]).toFixed(1)}`;
-        const local=(x,v)=>[tip[0]-ux*x+normal[0]*v,tip[1]-uy*x+normal[1]*v];
-        const point=arriving?[local(0,0),local(0,-wing),local(head,0),local(0,wing)]:[local(0,0),local(head,-wing),local(head,wing)];
-        const hit=makeSvg("path",{d:`M${shaft.a.join(",")} L${tip.join(",")}`,class:"exit-hit",
-          "data-destination":shown.map(l=>l.he).join("|"),"stroke-width":Math.max(16,2*wing+6)});
-        g.append(makeSvg("path",{d:`M${tail.join(",")} L${butt.join(",")}`,class:"exit-halo","stroke-width":2*half+3}),
-          makeSvg("path",{d:`M${point.map(p=>p.join(",")).join(" ")}Z`,class:"exit-halo","stroke-width":3}));
+        const point=arrow.points;
+        const hit=destination&&makeSvg("path",{d:`M${shaft.a.join(",")} L${tip.join(",")}`,class:"exit-hit",
+          "data-destination":destination,"stroke-width":Math.max(16,2*wing+6)});
+        g.append(makeSvg("path",{d:`M${point.map(p=>p.join(",")).join(" ")}Z`,class:"exit-halo","stroke-width":3}));
         // Each stripe's share of the arrowhead: the triangle cut along the lines between stripes.
         const clip=(poly,f)=>poly.flatMap((p,i)=>{
           const q=poly[(i+1)%poly.length], a=f(p), b=f(q), out=a>=0?[p]:[];
@@ -1658,22 +1801,28 @@ function startAtlas(D) {
           const faded=hover && !lane.routes.has(hover);
           const stripe=makeSvg("g",{class:`f${lane.group}`,opacity:faded?.15:1});
           const part=clip(clip(point,p=>offsetOf(p)-lo),p=>hi-offsetOf(p));
-          stripe.append(makeSvg("path",{d:`M${lane.E.map(v=>v.toFixed(1)).join(",")} L${at(tail,lane.o)} L${at(butt,lane.o)}`,
+          stripe.append(makeSvg("path",{d:`M${lane.E.map(v=>v.toFixed(1)).join(",")} L${at(arriving?tail:butt,lane.o)}`,
             class:"exit-lane","stroke-width":width}));
           if(part.length>2) stripe.append(makeSvg("path",{d:`M${part.map(p=>p.map(v=>v.toFixed(1)).join(",")).join(" ")}Z`,class:"exit-head"}));
           g.append(stripe);
         });
         g.append(...names);
-        exitGroups.push([g,stripes.some(lane=>lane.routes.has(hover)),Math.max(...stripes.flatMap(lane=>[...lane.routes].map(n=>rank.get(n)??-1))),hit]);
+        exitGroups.push([g,stripes.some(lane=>lane.routes.has(hover)),
+          Math.max(...stripes.flatMap(lane=>[...lane.routes].map(n=>rank.get(n)??-1))),hit]);
       };
-      function placeName(l){        // Beside the name, as on a terminus badge, the numbers of the routes going there, in a column
+      function placeName(l,scale=exitLabelScale){        // Beside the name, as on a terminus badge, the numbers of the routes going there, in a column
         // no taller than the name, so crowded names keep their height.
-        const routes=chosenRoutes.size ? l.routes.filter(n=>chosenRoutes.has(n)) : l.routes;
-        const from=inbound(l), he=from?`מ${l.he}`:`אל ${l.he}`, en=l.en?`${from?"from":"to"} ${l.en}`:"", size=12, subsize=10, textH=en?size+subsize+6:size+5;
-        const rows=Math.min(routes.length,Math.max(1,Math.floor(textH/17))), cols=Math.ceil(routes.length/rows);
+        const routes=exitRoutes(l.routes,chosenRoutes);
+        const from=inbound(l), he=from?`מ${l.he}`:`אל ${l.he}`, en=!compactLabels&&l.en?`${from?"from":"to"} ${l.en}`:"",
+          size=compactLabels?9:12, subsize=size-2, textH=en?size+subsize+6:size+5;
+        const rows=routes.length?Math.min(routes.length,Math.max(1,Math.floor(textH/17))):0, cols=routes.length?Math.ceil(routes.length/rows):0;
         const tw=Math.max(textWidth(he,size,700),textWidth(en,subsize,500))+6;
         const width=tw+(cols?2+cols*17:0), height=Math.max(textH,rows*17);
-        const ww=width*labelScale, hh=height*labelScale;
+        const ww=width*scale, hh=height*scale;
+        const tx=width/2-tw/2;
+        const textLines=[makeSvg("text",{x:tx,y:en?-1:size/3,"font-size":size,"font-weight":700,direction:"rtl"},he)];
+        if(en) textLines.push(makeSvg("text",{x:tx,y:subsize+1,"font-size":subsize,"font-weight":500,class:"sub"},en));
+        const textBounds=measureTextBounds(textLines);
         const toEdge=Math.min(Math.abs(ux)>.01?(ww/2+7)/Math.abs(ux):Infinity,Math.abs(uy)>.01?(hh/2+6)/Math.abs(uy):Infinity)+1;
         const clamp=([sx,sy])=>[Math.min(w-ww/2-6,Math.max(ww/2+6,sx)),Math.min(h-hh/2-6,Math.max(hh/2+6,sy))];
         // Beyond the arrowhead first, stepping sideways, then beside the arrow, as where it points off
@@ -1697,11 +1846,32 @@ function startAtlas(D) {
         const reach=(t,[sx,sy])=>Math.hypot(Math.max(Math.abs(t[0]-sx)-ww/2,0),Math.max(Math.abs(t[1]-sy)-hh/2,0));
         const mine=s=>exitArrows.every(a=>a===arrow||reach(a.at,s)>=.85*reach(arrow.at,s));
         let x,y;
+        const boxAt=(x,y)=>[x-ww/2-3,y-hh/2-2,x+ww/2+3,y+hh/2+2];
+        const nameBoxAt=(cx,cy)=>{
+          const margin=2*scale;
+          return [cx+textBounds[0]*scale-margin,cy+textBounds[1]*scale-margin,
+            cx+textBounds[2]*scale+margin,cy+textBounds[3]*scale+margin];
+        };
+        const routePositions=(cx,cy)=>routes.map((_,i)=>{
+          const col=Math.floor(i/rows), row=i%rows, inCol=Math.min(rows,routes.length-col*rows);
+          return [cx+(-width/2+(cols-col-.5)*17)*scale,
+            cy+(row-(inCol-1)/2)*17*scale];
+        });
+        const routeBoxesAt=(cx,cy)=>{
+          const radius=7.8*scale+1;
+          return routePositions(cx,cy).map(([bx,by])=>[bx-radius,by-radius,bx+radius,by+radius]);
+        };
+        const hitBoxesAt=(cx,cy)=>[nameBoxAt(cx,cy),...routeBoxesAt(cx,cy)];
+        const routeHitsClear=(cx,cy)=>{
+          return hitBoxesAt(cx,cy).every(box=>!routeHitBoxes.some(b=>overlaps(box,b))&&
+            !nameHitBoxes.some(b=>overlaps(box,b)));
+        };
         // Spots by the arrowhead keep their order of preference; farther ones go nearest first.
         const far=s=>reach(arrow.at,s)>24;
         const close=limit=>{
           // Outside the city too, where the arrow reaches it.
-          const fits=spots().filter(s=>reach(arrow.at,s)<=limit&&mine(s)&&(!arrow.out||arrow.edge||clearOf(s,ww/2,hh/2)))
+          const fits=spots().filter(s=>reach(arrow.at,s)<=limit&&mine(s)&&routeHitsClear(...s)&&
+            (!arrow.out||arrow.edge||clearOf(s,ww/2,hh/2)))
             .sort((a,b)=>far(a)-far(b)||(far(a)?reach(arrow.at,a)-reach(arrow.at,b):0));
           // Clear of the lines if it can be, then anywhere free.
           return fits.find(s=>!ink(s[0],s[1],ww,hh)&&available(s[0],s[1],ww,hh)) || fits.find(s=>available(s[0],s[1],ww,hh)) || [];
@@ -1713,14 +1883,30 @@ function startAtlas(D) {
           const out=s=>!arrow.out||arrow.edge||clearOf(s,ww/2,hh/2);
           const priority=(x,y)=>{
             const s=[x,y], own=mine(s);
-            if(!out(s)) return own?4:5;
             const clear=!ink(x,y,ww,hh);
-            return own ? clear?0:1 : clear?2:3;
+            const base=(own ? clear?0:1 : clear?2:3)+(out(s)?0:4);
+            const r=boxAt(x,y), overlap=used.reduce((sum,b)=>sum+overlapArea(r,b),0);
+            return overlap*100+base;
           };
           const distance=(x,y)=>reach(arrow.at,[x,y]);
-          const found=openLabelPosition([ww,hh],[w,h],distance,(x,y)=>free(x,y,ww,hh,undefined,true),priority,arrow.at);
-          if(found){[x,y]=found; available(x,y,ww,hh,undefined,true);}
+          const relaxedFree=(x,y)=>{
+            const r=boxAt(x,y);
+            return r[0]>=3 && r[1]>=4 && r[2]<=w-3 && r[3]<=h-4 &&
+              hitBoxesAt(x,y).every(box=>!controlBoxes.some(b=>overlaps(box,b))&&!onArrowHead(box)) &&
+              routeHitsClear(x,y);
+          };
+          const canPlace=(x,y)=>free(x,y,ww,hh,undefined,true)&&routeHitsClear(x,y);
+          let found=openLabelPosition([ww,hh],[w,h],distance,canPlace,priority,arrow.at);
+          if(!found) found=openLabelPosition([ww,hh],[w,h],distance,canPlace,priority,arrow.at,Math.hypot(w,h));
+          if(!found) found=openLabelPosition([ww,hh],[w,h],distance,relaxedFree,priority,arrow.at,Math.hypot(w,h));
+          if(!found) found=openLabelPosition([ww,hh],[w,h],distance,relaxedFree,priority,arrow.at,
+            Math.hypot(w,h),w<480?3:6);
+          if(found){
+            [x,y]=found;
+            if(!available(x,y,ww,hh,undefined,true)) used.push(boxAt(x,y));
+          }
         }
+        if(x===undefined&&scale>.54) return placeName(l,Math.max(.54,scale*.8));
         if(x===undefined){
           // With no free spot, the name goes where it covers least, above all no arrow, weighing
           // heavily how much nearer it would sit to another arrowhead than to its own.
@@ -1728,25 +1914,34 @@ function startAtlas(D) {
             Math.max(0,Math.min(sy+hh/2,b[3])-Math.max(sy-hh/2,b[1]));
           const overlap=s=>used.reduce((sum,b)=>sum+cover(s,b),0)+
             (onArrow([s[0]-ww/2,s[1]-hh/2,s[0]+ww/2,s[1]+hh/2])?10*ww*hh:0);
+          const hitOverlap=s=>{
+            return hitBoxesAt(...s).reduce((sum,box)=>sum+
+                nameHitBoxes.reduce((area,b)=>area+overlapArea(box,b),0)+
+                routeHitBoxes.reduce((area,b)=>area+overlapArea(box,b),0),0);
+          };
           const astray=s=>Math.max(0,reach(arrow.at,s)-Math.min(...exitArrows.filter(a=>a!==arrow).map(a=>reach(a.at,s))));
-          const cost=s=>overlap(s)+400*astray(s);
-          [x,y]=spots().reduce((best,s)=>cost(s)<cost(best)?s:best);
+          const cost=s=>hitOverlap(s)*1000+overlap(s)+400*astray(s);
+          const candidates=spots(), clickSafe=candidates.filter(s=>routeHitsClear(...s)),
+            controlFree=(clickSafe.length?clickSafe:candidates).filter(s=>
+              hitBoxesAt(...s).every(box=>!controlBoxes.some(b=>overlaps(box,b))));
+          const preferred=controlFree.length?controlFree:clickSafe.length?clickSafe:candidates;
+          [x,y]=preferred.reduce((best,s)=>cost(s)<cost(best)?s:best);
           used.push([x-ww/2-3,y-hh/2-2,x+ww/2+3,y+hh/2+2]);
         }
+        nameHitBoxes.push(nameBoxAt(x,y));
+        routeHitBoxes.push(...routeBoxesAt(x,y));
         const parts=[];
-        const text=makeSvg("g",{transform:`translate(${x} ${y}) scale(${labelScale})`,"text-anchor":"middle",class:"exit-name","data-destination":l.he});
+        const text=makeSvg("g",{transform:`translate(${x} ${y}) scale(${scale})`,"text-anchor":"middle",class:"exit-name","data-destination":l.he});
         // A name not touching its own arrow, or as near another arrow or arrowhead, is tied to its arrowhead.
         const gap=b=>segRect(b.caps.at(-1).a,b.tip,[x-ww/2,y-hh/2,x+ww/2,y+hh/2]);
         const anchor=arrow.at, touching=gap(arrow)<=8 && exitArrows.every(a=>a===arrow||gap(a)>1.5*gap(arrow)+4&&reach(a.at,[x,y])>1.5*reach(anchor,[x,y]));
         if(!touching && reach(anchor,[x,y])>6) parts.push(makeSvg("line",{x1:anchor[0],y1:anchor[1],x2:Math.max(x-ww/2,Math.min(x+ww/2,anchor[0])),
           y2:Math.max(y-hh/2,Math.min(y+hh/2,anchor[1])),class:"exit-leader"}));
         // Hebrew reads from the right: the name, then the numbers.
-        const tx=width/2-tw/2;
-        text.append(makeSvg("text",{x:tx,y:en?-1:size/3,"font-size":size,"font-weight":700,direction:"rtl"},he));
-        if(en) text.append(makeSvg("text",{x:tx,y:subsize+1,"font-size":subsize,"font-weight":500,class:"sub"},en));
-        routes.forEach((n,i)=>{
-          const col=Math.floor(i/rows), row=i%rows, inCol=Math.min(rows,routes.length-col*rows);
-          text.append(svgBullet(n,-width/2+(cols-col-.5)*17,(row-(inCol-1)/2)*17,7.8,n.length>2?7.4:9,
+        text.append(...textLines);
+        routePositions(x,y).forEach(([bx,by],i)=>{
+          const n=routes[i];
+          text.append(svgBullet(n,(bx-x)/scale,(by-y)/scale,7.8,n.length>2?7.4:9,
             {opacity:hover && n!==hover ? .22 : 1}));
         });
         parts.push(text);
@@ -1769,13 +1964,13 @@ function startAtlas(D) {
     const exitNames=[...ends.values()].map(exitArrow).filter(Boolean), terminusLayer=document.createDocumentFragment();
     const terminuses=D.labels.filter(l=>l.kind==="terminus").map(terminusSpec).filter(Boolean)
       .sort((a,b)=>b.bw*b.bh-a.bw*a.bh);
-    for(const names of exitNames) names();
     const placements=layoutTermini(terminuses,[w,h],used,
       (x,y,bw,bh,box)=>ink(x,y,bw,bh)+(onArrow(box)?1000:0),onArrowHead,labelScale);
     for(const spec of placements) terminusBadge(spec,terminusLayer);
+    for(const names of exitNames) names();
     // A hovered route's arrows go over all others; otherwise the one carrying the line drawn higher.
     exitGroups.sort((a,b)=>a[1]-b[1]||a[2]-b[2]);
-    for(const [,,,hit] of exitGroups) frag.append(hit);
+    for(const [,,,hit] of exitGroups) if(hit) frag.append(hit);
     for(const [g] of exitGroups) frag.append(g);
     frag.append(terminusLayer);
     // At overview scale, geographic labels come first. At street scale, reserve
@@ -1804,6 +1999,7 @@ function startAtlas(D) {
   function draw() {
     frame=0;
     const {s,w,h,x,y}=camera;
+    if(!(w>0 && h>0 && s>0)) return;
     // Street detail starts at a fixed zoom, but never at the fitted view, which is always the overview.
     const detail=s>=Math.max(.28,camera.fit*1.3);
     svg.classList.toggle("street-level",detail);

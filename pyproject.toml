@@ -1,6 +1,6 @@
 [project]
 name = "beit-shemesh-bus-map"
-version = "0.1.0"
+version = "0.1.1"
 description = "A geographic map of Beit Shemesh bus routes"
 requires-python = ">=3.10"
 dependencies = [

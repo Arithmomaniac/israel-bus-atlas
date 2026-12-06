@@ -6,8 +6,18 @@ from shapely.geometry import LineString
 
 from scripts import render_map
 from scripts.cities import CITIES
-from scripts.render_map import (drawing_order, end_together, headsign_place, leave, osm_names, outward, road_name,
-                                stop_lines, street_runs, termini)
+from scripts.render_map import (
+    drawing_order,
+    end_together,
+    headsign_place,
+    leave,
+    osm_names,
+    outward,
+    road_name,
+    stop_lines,
+    street_runs,
+    termini,
+)
 from scripts.road_spines import RoadSpines
 
 

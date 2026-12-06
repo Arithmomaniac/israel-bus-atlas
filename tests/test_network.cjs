@@ -1,7 +1,19 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {roundTrack, trackLength, drawTrip, transferView} = require("../scripts/atlas/network.js");
-const {terminusPosition, layoutTermini, openLabelPosition, fittedView} = require("../scripts/atlas/map.js");
+const {terminusPosition, layoutTermini, openLabelPosition, fittedView, exitTangent, arrowheadPoints,
+  chooseExitDirection, chooseExitPlacement, polygonIntersectionArea, exitDestination, exitRoutes} = require("../scripts/atlas/map.js");
+
+test("an exit arrow is selectable only when it represents one destination", () => {
+  assert.equal(exitDestination([{he:"קרית מלאכי"},{he:"קרית מלאכי"}]),"קרית מלאכי");
+  assert.equal(exitDestination([{he:"קרית מלאכי"},{he:"לוזית"}]),null);
+  assert.equal(exitDestination([]),null);
+});
+
+test("compact exit labels retain their destination route badges", () => {
+  assert.deepEqual(exitRoutes(["33","35"],new Set()),["33","35"]);
+  assert.deepEqual(exitRoutes(["33","35"],new Set(["35"])),["35"]);
+});
 
 test("a crowded terminus remains visible outside its eight neighbouring positions", () => {
   const anchor=[300,250], size=[120,50], viewport=[600,500];
@@ -33,17 +45,32 @@ test("crowded termini are repacked before their badges obscure each other", () =
   }
 });
 
+test("a terminus tries a same-scale shift before shrinking", () => {
+  const clear=box=>Math.abs((box[0]+box[2])/2-80)<.1&&Math.abs((box[1]+box[3])/2-30)<.1;
+  const [placement]=layoutTermini([{px:100,py:50,bw:40,bh:20}],[200,100],[],()=>0,box=>!clear(box),1);
+  assert.equal(placement.scale,1);
+  assert.deepEqual([placement.x,placement.y],[80,30]);
+});
+
+test("a terminus badge avoids reserved map controls when space is available", () => {
+  const control=[440,170,568,220];
+  const [badge]=layoutTermini([{px:500,py:200,bw:100,bh:30}],[568,264],[control],()=>0,()=>false,1);
+  assert.ok(badge.box[2]<=control[0] || badge.box[0]>=control[2] ||
+    badge.box[3]<=control[1] || badge.box[1]>=control[3]);
+});
+
 test("a destination can use a free gap missed by nearby positions", () => {
   const free=(x,y)=>Math.abs(x-183)<=3 && Math.abs(y-213)<=3;
   const [x,y]=openLabelPosition([90,30],[375,543],(x,y)=>Math.hypot(x-183,y-213),free,()=>0,[183,213]);
   assert.equal(free(x,y),true);
 });
 
-test("a crowded destination does not score every free screen position", () => {
+test("a destination search checks the preferred radius without scanning the whole screen", () => {
   let scores=0;
   const found=openLabelPosition([90,30],[800,600],(x,y)=>Math.hypot(x-400,y-300),()=>true,()=>{scores++;return 1;},[400,300]);
   assert.ok(found);
-  assert.ok(scores<=48);
+  assert.ok(scores>48);
+  assert.ok(scores<10000,`Scored ${scores} positions`);
 });
 
 test("a destination search on a large display generates nearby candidates lazily", () => {
@@ -56,11 +83,53 @@ test("a destination search on a large display generates nearby candidates lazily
   assert.ok(candidates<2000,`Generated ${candidates} candidates`);
 });
 
+test("a destination can use a clear position farther than the preferred radius", () => {
+  const free=(x,y)=>Math.abs(x-501)<=3&&Math.abs(y-99)<=3;
+  const distance=(x,y)=>Math.hypot(x-100,y-100);
+  assert.equal(openLabelPosition([90,30],[800,600],distance,free,()=>0,[100,100]),undefined);
+  const found=openLabelPosition([90,30],[800,600],distance,free,()=>0,[100,100],600);
+  assert.ok(found);
+  assert.equal(free(...found),true);
+});
+
+test("a dense destination search finds a clear gap missed by the regular grid", () => {
+  const free=(x,y)=>x===189&&y===117;
+  const distance=(x,y)=>Math.hypot(x-189,y-117);
+  assert.equal(openLabelPosition([24,12],[300,200],distance,free,()=>0,[189,117]),undefined);
+  assert.deepEqual(openLabelPosition([24,12],[300,200],distance,free,()=>0,[189,117],320,3),[189,117]);
+});
+
 test("Fit keeps the network above the reserved bottom controls", () => {
   const {x,y,scale}=fittedView([0,0,100,100],[200,200],40);
   const top=(0-y)*scale+100, bottom=(100-y)*scale+100;
   assert.ok(top>=0 && bottom<=160);
   assert.equal(x,50);
+});
+
+test("an exit arrow follows the road's final local turn", () => {
+  assert.deepEqual(exitTangent([[0,0],[0,25],[0,40],[0,15]]),[0,-1]);
+});
+
+test("an exit arrow keeps the direction of a short final road segment", () => {
+  assert.deepEqual(exitTangent([[0,0],[10,0],[10,1],[9,1]]),[-1,0]);
+});
+
+test("an exit arrow falls back to its longer bearing to avoid an adjacent arrowhead", () => {
+  const previous=arrowheadPoints([0,0],[-1,0],10,5,false);
+  assert.deepEqual(chooseExitDirection([15,0],[1,0],[0,1],10,5,false,[previous]),[0,1]);
+  assert.deepEqual(chooseExitDirection([15,0],[1,0],[0,1],10,5,false,[]),[1,0]);
+  const second=arrowheadPoints([15,-5],[0,1],10,5,false);
+  assert.deepEqual(chooseExitDirection([15,0],[1,0],[0,1],10,5,false,[previous,second],[[-1,0]]),[-1,0]);
+});
+
+test("arrowhead placement minimizes overlap area while preserving the road tangent", () => {
+  const previous=arrowheadPoints([0,0],[1,0],10,5,false);
+  assert.equal(polygonIntersectionArea(previous,previous),50);
+  assert.equal(polygonIntersectionArea(previous,arrowheadPoints([0,20],[1,0],10,5,false)),0);
+  const placement=chooseExitPlacement([0,0],[1,0],[0,1],10,5,false,[previous]);
+  assert.deepEqual(placement.direction,[1,0]);
+  assert.ok(Math.abs(placement.offset)>=10);
+  assert.equal(placement.area,0);
 });
 
 test("a terminus uses the least obstructed position even when no free position exists", () => {

@@ -167,8 +167,10 @@ summary {font-weight:650}
 #annotations .leader {stroke:var(--cp-text-soft); stroke-width:.8}
 #annotations .badge-text {stroke:none; fill:var(--ink); font-weight:750}
 #annotations .limited-bullet .badge-text {fill:var(--cp-text)}
-#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round; pointer-events:stroke}
-#annotations .exit-head {fill:var(--line); pointer-events:visiblePainted}
+#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round; pointer-events:none}
+#annotations .exit-head {fill:var(--line); pointer-events:none}
+#annotations [data-kind="exit"][data-destination] .exit-lane {pointer-events:stroke}
+#annotations [data-kind="exit"][data-destination] .exit-head {pointer-events:visiblePainted}
 #annotations .exit-halo {stroke:var(--cp-bg); fill:none; stroke-linejoin:round; pointer-events:none}
 #annotations .exit-hit {stroke:transparent; fill:none; pointer-events:stroke}
 #annotations .exit-leader {stroke:var(--cp-text-soft); stroke-width:1; pointer-events:none}
@@ -215,6 +217,14 @@ footer span:first-child {margin-right:auto}
   #tools {left:auto; right:8px; transform:none}
   .map-heading {display:none}
   footer {font-size:9px; gap:4px; padding-inline:5px}
+}
+@media(max-height:500px) and (orientation:landscape) {
+  header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px; padding-block:4px}
+  .mark {grid-row:1/3}
+  header > div:not(.mark) {grid-column:2/4}
+  #city {grid-column:2; width:100%; max-width:none; margin:0}
+  #style {grid-column:3; width:100%; max-width:none}
+  .subtitle {display:none}
 }
 @media(max-width:400px) {
   header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px}
