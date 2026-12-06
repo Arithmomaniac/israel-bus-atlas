@@ -1,14 +1,20 @@
+import base64
 import csv
 import io
 import json
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
 from html.parser import HTMLParser
+from itertools import pairwise
 from pathlib import Path
+
+from pyproj import Transformer
+from shapely.geometry import LineString, Point
 
 
 def table(rows):
@@ -228,3 +234,75 @@ class ExtractTests(unittest.TestCase):
                 ref_coverage = next(csv.DictReader(file))
             self.assertEqual(float(ref_coverage["named_pct"]), 0)
             self.assertEqual(float(ref_coverage["identified_pct"]), 100)
+
+            # The highway doubles back alongside the city before it finally heads away.
+            shapes_path = output / "route_shapes.geojson"
+            shapes = json.loads(shapes_path.read_text(encoding="utf-8"))
+            for feature in shapes["features"]:
+                if feature["properties"]["route_id"] == "leaving" and feature["properties"]["direction_id"] == "0":
+                    feature["geometry"]["coordinates"] = [
+                        [35, 31.7], [35, 31.71], [35.003, 31.71], [35.003, 31.7],
+                        [35.006, 31.7], [35.006, 31.71], [35.006, 31.9],
+                    ]
+            shapes_path.write_text(json.dumps(shapes), encoding="utf-8")
+            subprocess.run(
+                [sys.executable, "-m", "scripts.render_map", "--processed", str(output),
+                 "--osm", str(osm), "--families", str(family), "--site", str(site)], check=True,
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            rebuilt = load_map()["data"]
+            layout = rebuilt["layout"]
+            vertices = [complex(x/4, y/4) for x, y in struct.iter_unpack("<HH", base64.b64decode(layout["vertices"]))]
+            outbound = next(line for line in rebuilt["lines"]["60"] if line["dir"] == out["dir"])
+            road_length = sum(
+                sum(abs(vertices[b]-vertices[a]) for a, b in pairwise(ids))
+                for step in outbound["beyond"]["to"]
+                for ids, _ in [layout["edges"][abs(step)-1]]
+            )
+            self.assertGreater(road_length, 3000)
+
+            # The first city stop is visited twice; its GTFS distance selects the second visit.
+            loop = [[35, 31.7], [35.006, 31.7], [35.006, 31.706], [35, 31.706], [35, 31.7],
+                    [35, 31.705], [35, 31.71], [35.006, 31.71], [35.006, 31.72],
+                    [35.012, 31.72], [35.012, 31.9]]
+            for feature in shapes["features"]:
+                if feature["properties"]["route_id"] == "leaving" and feature["properties"]["direction_id"] == "0":
+                    feature["geometry"]["coordinates"] = loop
+            shapes_path.write_text(json.dumps(shapes), encoding="utf-8")
+            project = Transformer.from_crs(4326, 2039, always_xy=True).transform
+            projected = [project(point[0], point[1]) for point in loop]
+            start = LineString(projected[:5]).length
+            distances = {"s1": start, "s4": start+LineString(projected[4:6]).length,
+                         "s2": start+LineString(projected[4:7]).length}
+            stops_path = output / "route_stops.csv"
+            with stops_path.open(encoding="utf-8-sig", newline="") as file:
+                reader = csv.DictReader(file)
+                fields = reader.fieldnames
+                assert fields is not None
+                stops = list(reader)
+            for stop in stops:
+                if stop["trip_id"] == "to-jerusalem" and stop["stop_id"] in distances:
+                    stop["shape_dist_traveled"] = str(distances[stop["stop_id"]])
+            with stops_path.open("w", encoding="utf-8", newline="") as file:
+                writer = csv.DictWriter(file, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows(stops)
+            subprocess.run(
+                [sys.executable, "-m", "scripts.render_map", "--processed", str(output),
+                 "--osm", str(osm), "--families", str(family), "--site", str(site)], check=True,
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            rebuilt = load_map()["data"]
+            layout = rebuilt["layout"]
+            vertices = [complex(x/4, y/4) for x, y in struct.iter_unpack("<HH", base64.b64decode(layout["vertices"]))]
+            outbound = next(line for line in rebuilt["lines"]["60"] if line["dir"] == out["dir"])
+            points = []
+            for step in outbound["beyond"]["to"]:
+                ids = layout["edges"][abs(step)-1][0]
+                points.extend(vertices[i] for i in (ids if step > 0 else reversed(ids)))
+            road = LineString([(p.real, p.imag) for p in points])
+            east, north = projected[0]
+            origin = complex(east-rebuilt["stops"]["s1"]["x"], -north-rebuilt["stops"]["s1"]["y"])
+            expected = [complex(east, -north)-origin for east, north in projected[6:]]
+            highway = LineString([(p.real, p.imag) for p in expected])
+            self.assertLess(max(highway.distance(Point(p)) for p in road.segmentize(20).coords), 40)

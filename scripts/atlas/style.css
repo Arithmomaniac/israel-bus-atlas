@@ -52,12 +52,12 @@ html[data-theme="dark"] {
 }
 :root {--cp-ink-dark:#101010; --cp-ink-light:#ffffff}
 * {box-sizing:border-box}
-body {margin:0; height:100vh; height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr) auto; font:14px/1.38 "Segoe UI",Aptos,Calibri,-apple-system,BlinkMacSystemFont,sans-serif; background:var(--cp-bg); color:var(--cp-text)}
+body {margin:0; height:100vh; height:100dvh; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; font:14px/1.38 "Segoe UI",Aptos,Calibri,-apple-system,BlinkMacSystemFont,sans-serif; background:var(--cp-bg); color:var(--cp-text)}
 button, input, select {font:inherit; color:inherit}
 button,summary,select {cursor:pointer}
 button {background:var(--cp-surface); border:1px solid var(--cp-border); border-radius:8px}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,#atlas:focus-visible {outline:3px solid var(--cp-link); outline-offset:-2px}
-header,footer {display:flex; align-items:center; gap:14px; background:var(--cp-surface); padding:12px 20px}
+header,footer {min-width:0; display:flex; align-items:center; gap:14px; background:var(--cp-surface); padding:12px 20px}
 header {border-bottom:3px solid var(--cp-text)}
 h1,h2,p {margin:0}
 h1 {font-size:clamp(19px,2.3vw,30px); letter-spacing:-.025em; line-height:1.05}
@@ -67,7 +67,7 @@ h1 {font-size:clamp(19px,2.3vw,30px); letter-spacing:-.025em; line-height:1.05}
 .city-pick,.style-pick {font-size:12px; font-weight:700; white-space:nowrap}
 .city-pick {margin-left:auto}
 #city,#style {width:auto; padding:4px 6px; font-weight:600}
-main {min-height:0; display:grid; grid-template-columns:clamp(245px,23vw,320px) minmax(0,1fr); position:relative}
+main {min-width:0; min-height:0; display:grid; grid-template-columns:clamp(245px,23vw,320px) minmax(0,1fr); position:relative}
 aside {overflow:auto; overscroll-behavior:contain; background:var(--cp-bg-elevated); border-right:1px solid var(--cp-border)}
 .guide-content {padding:20px}
 .eyebrow {font-size:10px; font-weight:700; letter-spacing:.13em; color:var(--cp-text-muted)}
@@ -167,11 +167,13 @@ summary {font-weight:650}
 #annotations .leader {stroke:var(--cp-text-soft); stroke-width:.8}
 #annotations .badge-text {stroke:none; fill:var(--ink); font-weight:750}
 #annotations .limited-bullet .badge-text {fill:var(--cp-text)}
-#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round}
-#annotations .exit-head {fill:var(--line)}
-#annotations .exit-halo {stroke:var(--cp-bg); fill:none; stroke-linejoin:round}
-#annotations .exit-hit {stroke:transparent; fill:none}
-#annotations .exit-leader {stroke:var(--cp-text-soft); stroke-width:1}
+#annotations .exit-lane {stroke:color-mix(in srgb,var(--line) 45%,var(--cp-bg)); fill:none; stroke-linejoin:round; pointer-events:none}
+#annotations .exit-head {fill:var(--line); pointer-events:none}
+#annotations [data-kind="exit"][data-destination] .exit-lane {pointer-events:stroke}
+#annotations [data-kind="exit"][data-destination] .exit-head {pointer-events:visiblePainted}
+#annotations .exit-halo {stroke:var(--cp-bg); fill:none; stroke-linejoin:round; pointer-events:none}
+#annotations .exit-hit {stroke:transparent; fill:none; pointer-events:stroke}
+#annotations .exit-leader {stroke:var(--cp-text-soft); stroke-width:1; pointer-events:none}
 #tip {position:absolute; z-index:5; pointer-events:none; max-width:280px; padding:5px 8px; font-size:12px; line-height:1.25; background:var(--cp-panel-strong); border:1px solid var(--cp-border-strong); border-radius:6px; box-shadow:var(--cp-shadow)}
 #tip strong {display:block; font-size:13px}
 #tip small {display:block}
@@ -199,21 +201,42 @@ footer {gap:12px; padding:5px 12px; font-size:11px; border-top:1px solid var(--c
 footer a {color:inherit}
 footer span:first-child {margin-right:auto}
 #theme {font-size:17px; line-height:1; padding:2px 5px}
-@media(max-width:700px) {
+@media(max-width:700px), (max-height:500px) and (orientation:landscape) {
   main {display:block}
   #map-panel {width:100%;height:100%}
   aside {display:none; position:absolute; top:42px; bottom:8px; left:8px; width:min(310px,calc(100% - 16px)); z-index:3; border:1px solid var(--cp-border-strong); border-radius:10px}
   aside.open {display:block}
   header {padding:8px 12px; gap:8px}
+  header > div:not(.mark) {min-width:0; flex:1 1 0}
   .mark {width:34px;height:34px;font-size:25px}
   .subtitle {font-size:12px}
   .edition,.city-pick,.style-pick {display:none}
-  #city {margin-left:auto; max-width:30vw}
-  #style {max-width:30vw}
+  #city {margin-left:auto; min-width:0; max-width:30vw}
+  #style {min-width:0; max-width:30vw}
   #browse {display:block; left:8px; top:8px; padding:5px 10px; z-index:4}
   #tools {left:auto; right:8px; transform:none}
   .map-heading {display:none}
   footer {font-size:9px; gap:4px; padding-inline:5px}
+}
+@media(max-height:500px) and (orientation:landscape) {
+  header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px; padding-block:4px}
+  .mark {grid-row:1/3}
+  header > div:not(.mark) {grid-column:2/4}
+  #city {grid-column:2; width:100%; max-width:none; margin:0}
+  #style {grid-column:3; width:100%; max-width:none}
+  .subtitle {display:none}
+}
+@media(max-width:400px) {
+  header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px}
+  .mark {grid-row:1/3}
+  header > div:not(.mark) {grid-column:2/4}
+  #city {grid-column:2; width:100%; max-width:none; margin:0}
+  #style {grid-column:3; width:100%; max-width:none}
+}
+@media(max-width:400px) and (max-height:500px) {
+  header {padding-block:4px}
+  .subtitle {display:none}
+  footer {padding-block:2px}
 }
 @media print {
   body {height:98vh}

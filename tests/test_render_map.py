@@ -4,9 +4,21 @@ import numpy as np
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
+from scripts import render_map
 from scripts.cities import CITIES
-from scripts.render_map import (drawing_order, end_together, headsign_place, leave, osm_names, outward, road_name,
-                                stop_lines, street_runs, termini)
+from scripts.render_map import (
+    drawing_order,
+    end_together,
+    headsign_place,
+    leave,
+    osm_names,
+    outward,
+    road_name,
+    stop_lines,
+    street_runs,
+    termini,
+)
+from scripts.road_spines import RoadSpines
 
 
 class StopLineTests(unittest.TestCase):
@@ -20,6 +32,25 @@ class StopLineTests(unittest.TestCase):
 
 
 class RoadOutTests(unittest.TestCase):
+    def test_outbound_and_inbound_roads_snap_in_the_direction_of_travel(self):
+        tags = {"name": "Highway", "highway": "primary", "oneway": "yes"}
+        spines = RoadSpines([(tags, LineString([(0, -7), (200, -7)])),
+                             (tags, LineString([(200, 7), (0, 7)]))])
+        for inbound, points in ((False, [(0, -7), (200, -7)]), (True, [(0, 7), (200, 7)])):
+            traced = render_map.trace_outward(spines, np.asarray(points, dtype=float), inbound)
+            np.testing.assert_array_equal(traced[1:-1, 1], 0)
+
+    def test_a_road_follows_the_highway_past_two_km_before_leaving_the_city(self):
+        shape = LineString([(0, 0), (0, 5000), (-3000, 5000)])
+        city = cKDTree([(100, y) for y in range(0, 5001, 5)])
+        road, cut = leave(outward(shape, 0, True), lambda q: city.query(q)[0], 1000)
+        self.assertTrue(cut)
+        self.assertGreater(LineString(road).length, 5000)
+        np.testing.assert_allclose(road, [(0, 0), (0, 5000), (-900, 5000)], atol=.01)
+        back, _ = leave(outward(LineString(list(shape.coords)[::-1]), shape.length, False),
+                        lambda q: city.query(q)[0], 1000)
+        np.testing.assert_allclose(back, road)
+
     def test_a_road_out_runs_outwards_from_either_end_of_the_city_section(self):
         shape = LineString([(0, 0), (1000, 0), (1000, 3000)])
         out = outward(shape, 1000, True, 2000)
