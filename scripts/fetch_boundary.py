@@ -6,11 +6,10 @@ municipal changes; the file keeps the relation's version and date so the page ca
 
 import argparse
 import json
-from pathlib import Path
 
 import requests
 from shapely.geometry import LineString, MultiPolygon, Polygon, mapping
-from shapely.ops import linemerge, polygonize, unary_union
+from shapely.ops import linemerge, polygonize_full, unary_union
 
 from scripts.cities import CITIES, city_argument
 
@@ -28,8 +27,14 @@ def boundary(elements, relation_id):
             rings[member["role"]].append(LineString([nodes[n] for n in ways[member["ref"]]["nodes"]]))
     if not rings["outer"]:
         raise ValueError(f"Relation {relation_id} has no outer ways")
-    outer = unary_union(list(polygonize(linemerge(rings["outer"]))))
-    inner = unary_union(list(polygonize(linemerge(rings["inner"])))) if rings["inner"] else None
+    def polygonize_rings(lines, role):
+        polygons, cuts, dangles, invalid = polygonize_full(linemerge(lines))
+        if not cuts.is_empty or not dangles.is_empty or not invalid.is_empty:
+            raise ValueError(f"Relation {relation_id} has unclosed {role} ways")
+        return unary_union(list(polygons.geoms))
+
+    outer = polygonize_rings(rings["outer"], "outer")
+    inner = polygonize_rings(rings["inner"], "inner") if rings["inner"] else None
     shape = outer.difference(inner) if inner is not None else outer
     if shape.is_empty or not isinstance(shape, (Polygon, MultiPolygon)):
         raise ValueError(f"Relation {relation_id} does not close into a polygon")
@@ -41,9 +46,18 @@ def fetch(city):
                             headers={"User-Agent": "israel-bus-atlas (https://github.com/Arithmomaniac/israel-bus-atlas)"})
     response.raise_for_status()
     shape, relation = boundary(response.json()["elements"], city.boundary)
-    feature = dict(type="Feature", geometry=mapping(shape.simplify(0.00002)), properties=dict(
-        name=relation["tags"].get("name"), relation=city.boundary, version=relation["version"],
-        timestamp=relation["timestamp"], source="OpenStreetMap", license="ODbL 1.0, © OpenStreetMap contributors"))
+    feature = {
+        "type": "Feature",
+        "geometry": mapping(shape.simplify(0.00002)),
+        "properties": {
+            "name": relation["tags"].get("name"),
+            "relation": city.boundary,
+            "version": relation["version"],
+            "timestamp": relation["timestamp"],
+            "source": "OpenStreetMap",
+            "license": "ODbL 1.0, © OpenStreetMap contributors",
+        },
+    }
     city.boundary_file.parent.mkdir(parents=True, exist_ok=True)
     city.boundary_file.write_text(json.dumps(feature, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"{city.boundary_file}: relation {city.boundary} v{relation['version']} ({relation['timestamp']}).")
