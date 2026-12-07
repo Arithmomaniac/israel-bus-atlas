@@ -261,6 +261,7 @@ function startAtlas(D, options={}) {
   let sheetOpener = null;
   function setSheet(state) {
     guide.dataset.sheet = state;
+    $("map-panel").inert = phone() && state === "full";
     $("browse").setAttribute("aria-expanded", String(state !== "closed"));
     $("sheet-size").textContent = state === "full" ? "⤡" : "⤢";
     $("sheet-size").setAttribute("aria-label", state === "full" ? "Shrink panel" : "Expand panel");
@@ -280,7 +281,7 @@ function startAtlas(D, options={}) {
   $("sheet-size").onclick = () => setSheet(guide.dataset.sheet === "full" ? "half" : "full");
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && phone() && guide.dataset.sheet !== "closed") {
-      e.preventDefault(); setSheet("closed");
+      e.preventDefault(); e.stopPropagation(); setSheet("closed");
     }
   });
   const inks = D.colors.map(color => {
@@ -297,12 +298,21 @@ function startAtlas(D, options={}) {
     shopping:{name:"מרכז קניות · Shopping",d:["M-2.2,3.6A1.1,1.1 0 1 0-2.19,3.6ZM3,3.6A1.1,1.1 0 1 0 3.01,3.6Z","M-5.4,-3.9H-3.7L-2.4,1.7H3.5L4.8,-2.3H-3.1"]}};
   // The drawn network's extent at the current layout: enlarged districts may push past the frame.
   const extent = {x0:0, y0:0, x1:D.w, y1:D.h};
+  let you=null, asking=0;
   const camera = {x:D.w/2, y:D.h/2, s:0, fit:0, w:0, h:0};
   const pagePoint = (x,y) => [(x-camera.x)*camera.s+camera.w/2, (y-camera.y)*camera.s+camera.h/2];
   const mapPoint = (x,y) => [(x-camera.w/2)/camera.s+camera.x, (y-camera.h/2)/camera.s+camera.y];
-  const panLimit = () => {
-    camera.x = Math.max(extent.x0, Math.min(extent.x1, camera.x));
-    camera.y = Math.max(extent.y0, Math.min(extent.y1, camera.y));
+  const cameraKeep = () => {
+    if(!you) return null;
+    const [x,y]=locate(you.p), inset=phone() && guide.dataset.sheet!=="closed" ? guide.getBoundingClientRect().height : 0;
+    return [x,y+inset/(2*camera.s)];
+  };
+  const panLimit = keep => {
+    keep ??= cameraKeep();
+    const x0=keep?Math.min(extent.x0,keep[0]):extent.x0, x1=keep?Math.max(extent.x1,keep[0]):extent.x1;
+    const y0=keep?Math.min(extent.y0,keep[1]):extent.y0, y1=keep?Math.max(extent.y1,keep[1]):extent.y1;
+    camera.x = Math.max(x0, Math.min(x1, camera.x));
+    camera.y = Math.max(y0, Math.min(y1, camera.y));
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const fitView = () => {
@@ -368,7 +378,29 @@ function startAtlas(D, options={}) {
   const rawVertices=decode(layout.vertices,Uint16Array);
   const graphVertex=i=>point(rawVertices[2*i]/4,rawVertices[2*i+1]/4,2,i);
   const stopIndex=new Map(layout.stopIds.map((id,i)=>[id,i]));
+  const rawStops=layout.stopIds.map(id=>[D.stops[id].x,D.stops[id].y]);
   const stopVertex=id=>point(D.stops[id].x,D.stops[id].y,3,stopIndex.get(id));
+  const locationAnchors=[
+    ...rawStops.map(([x,y],index)=>({x,y,kind:3,index})),
+    ...[rawPegs&&[1,rawPegs], [2,rawVertices]].filter(Boolean).flatMap(([kind,coordinates])=>
+      Array.from({length:coordinates.length/2},(_,index)=>({x:coordinates[2*index]/4,
+        y:coordinates[2*index+1]/4,kind,index})))
+  ];
+  function locationSources(x,y) {
+    const radius2=25**2, exact=locationAnchors.find(anchor=>anchor.kind===3 &&
+      (x-anchor.x)**2+(y-anchor.y)**2<1e-4);
+    if(exact) return [{...exact,weight:1e12}];
+    const sources=[];
+    for(const anchor of locationAnchors) {
+      const distance2=(x-anchor.x)**2+(y-anchor.y)**2;
+      if(distance2>=radius2) continue;
+      const proximity=1-distance2/radius2;
+      const weight=proximity*proximity*radius2/(distance2+.01);
+      if(weight>1e-6) sources.push({...anchor,weight});
+    }
+    return sources;
+  }
+  const locationPoint=(x,y,sources)=>Object.assign(point(x,y),{locationSources:sources});
   // The layout shown: blended levels, as weighted offsets into a point, or one grid level. With
   // neither straightening nor enlargement, the lines are at their true positions, drawn to scale.
   const view={straight:0,enlarge:0,grid:false};
@@ -379,9 +411,27 @@ function startAtlas(D, options={}) {
   };
   const gridIndex=()=>Math.round(view.enlarge*(E-1))*S+Math.round(view.straight*(S-1));
   function locate(p) {
-    if(gridLevel) return place(gridLevel,p[0],p[1],p[2],p[3]);
+    if(!p.locationSources?.length) {
+      if(gridLevel) return place(gridLevel,p[0],p[1],p[2],p[3]);
+      let x=0,y=0;
+      for(const [i,w] of corners){x+=w*p[i];y+=w*p[i+1];}
+      return [x,y];
+    }
+    const warped=(level,x,y)=>{
+      const base=level.field(x,y);
+      let dx=0,dy=0,total=1;
+      for(const {x:ax,y:ay,kind,index,weight} of p.locationSources) {
+        const [sx,sy]=place(level,ax,ay,kind,index), [fx,fy]=level.field(ax,ay);
+        dx+=weight*(sx-fx); dy+=weight*(sy-fy); total+=weight;
+      }
+      return [base[0]+dx/total,base[1]+dy/total];
+    };
+    if(gridLevel) return warped(gridLevel,p[0],p[1]);
     let x=0,y=0;
-    for(const [i,w] of corners){x+=w*p[i];y+=w*p[i+1];}
+    for(const [i,w] of corners) {
+      const [px,py]=warped(levels[(i-4)/2],p[0],p[1]);
+      x+=w*px; y+=w*py;
+    }
     return [x,y];
   }
   // Subdivide long source segments before projecting; warping just their end points can
@@ -503,6 +553,11 @@ function startAtlas(D, options={}) {
   };
   function applyLayout() {
     stopLink=null;
+    const foundAt=camera.w && you?.focus ? pagePoint(...locate(you.p)) : null;
+    const sheetTop=phone() && guide.dataset.sheet!=="closed" ?
+      guide.getBoundingClientRect().top-svg.getBoundingClientRect().top : camera.h;
+    const keepFound=foundAt && foundAt[0]>=0 && foundAt[0]<=camera.w &&
+      foundAt[1]>=0 && foundAt[1]<Math.min(camera.h,sheetTop);
     const landmarks=()=>{
       const at=new Float64Array(rawVertices.length);
       for(let i=0;i<at.length/2;i++) at.set(locate(graphVertex(i)),2*i);
@@ -562,6 +617,12 @@ function startAtlas(D, options={}) {
       camera.fit=fitScale();
       if(target) Object.assign(camera,{x:target.x,y:target.y,s:Math.min(maxScale(),target.s)});
       if(wasFit || camera.s<=camera.fit) fit(); else {panLimit();}
+      if(keepFound && you && !wasFit && camera.s>camera.fit) {
+        const [x,y]=locate(you.p);
+        camera.x=x-(foundAt[0]-camera.w/2)/camera.s;
+        camera.y=y-(foundAt[1]-camera.h/2)/camera.s;
+        panLimit();
+      }
     }
     for(const {el,p} of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
     const g=gridLevel&&gridIndex();
@@ -770,6 +831,7 @@ function startAtlas(D, options={}) {
     return card;
   }
   function choose(next, scroll=true) {
+    if(next && you) you.focus=false;
     selection=next; hover=null;
     const info=$("info"); info.replaceChildren(); info.hidden=!next;
     $("matches").replaceChildren();
@@ -874,7 +936,7 @@ function startAtlas(D, options={}) {
     const item=create("span",undefined); item.append(svgIcon,ICONS[k].name); $("landmark-key").append(item);
   }
   for (const [place,d] of places) {
-    const b=button(place,()=>{fit();choose({destination:place});setDrawer(false);});
+    const b=button(place,()=>{setDrawer(false);fit();choose({destination:place});});
     // Isolate each number so a Hebrew suffix (60א) does not reorder the list.
     const routes=d.routes.map(n=>`\u2068${n}\u2069`).join(" · ");
     b.append(create("small",[d.en,routes].filter(Boolean).join(" · "))); $("cities").append(b);
@@ -903,7 +965,8 @@ function startAtlas(D, options={}) {
     }
   };
   $("lookup").onkeydown=e=>{if(e.key==="Enter") $("matches").querySelector("button")?.click();};
-  $("in").onclick=()=>zoom(1.65); $("out").onclick=()=>zoom(1/1.65); $("fit").onclick=fit;
+  $("in").onclick=()=>zoom(1.65); $("out").onclick=()=>zoom(1/1.65);
+  $("fit").onclick=()=>{if(you) you.focus=false;fit();};
   $("theme").onclick=()=>{
     document.documentElement.dataset.theme=document.documentElement.dataset.theme==="dark"?"light":"dark";
     schedule();
@@ -912,23 +975,45 @@ function startAtlas(D, options={}) {
   // Find me: the device's position, asked for on each click and never kept, placed through the
   // build's mesh and then the shown layout, like any other point on the map. Only inside the city.
   const youLayer=makeSvg("g",{id:"you"}); $("annotations").after(youLayer);
-  let you=null, asking=0;
   const locateButton=$("locate"), status=$("locate-status");
   function sayLocation(text, note, warn=false) {
     const p=status.querySelector("p"); p.replaceChildren(text);
     if(note) p.append(create("small",note));
     status.classList.toggle("warn",warn); status.hidden=false;
   }
-  function forget() {
-    asking++; you=null; status.hidden=true; locateButton.removeAttribute("aria-busy"); schedule();
-  }
-  status.querySelector(".dismiss").onclick=forget;
+  status.querySelector(".dismiss").onclick=()=>{
+    status.hidden=true;
+    if(locateButton.getAttribute("aria-busy")==="true") {
+      asking++;
+      locateButton.removeAttribute("aria-busy");
+    }
+  };
   function drawYou() {
     youLayer.replaceChildren();
     if(!you) return;
-    const ring=you.ring.map(p=>pagePoint(...locate(p)).map(v=>v.toFixed(1)).join(","));
+    let ring=you.ring.map(p=>pagePoint(...locate(p)));
     const [x,y]=pagePoint(...locate(you.p));
-    youLayer.append(makeSvg("polygon",{class:"spread",points:ring.join(" ")}),
+    let inside=false;
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
+      const [px,py]=ring[i],[qx,qy]=ring[j];
+      if((py>y)!==(qy>y) && x<(qx-px)*(y-py)/(qy-py)+px) inside=!inside;
+    }
+    if(!inside) {
+      // Keep the fix inside a conservative footprint when the layout warps its perimeter.
+      const points=[...ring,...Array.from({length:8},(_,i)=>{
+        const angle=i/8*2*Math.PI;
+        return [x+8*Math.cos(angle),y+8*Math.sin(angle)];
+      })].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+      const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+      const half=points=>points.reduce((h,p)=>{
+        while(h.length>1&&cross(h[h.length-2],h[h.length-1],p)<=0) h.pop();
+        h.push(p);return h;
+      },[]);
+      const lower=half(points), upper=half([...points].reverse());
+      ring=[...lower.slice(0,-1),...upper.slice(0,-1)];
+    }
+    const ringPoints=ring.map(p=>p.map(v=>v.toFixed(1)).join(","));
+    youLayer.append(makeSvg("polygon",{class:"spread",points:ringPoints.join(" ")}),
       makeSvg("circle",{class:"dot",cx:x.toFixed(1),cy:y.toFixed(1),r:7}));
   }
   function found(position) {
@@ -946,18 +1031,64 @@ function startAtlas(D, options={}) {
       return sayLocation("You're outside "+D.rules.city.en+".",note,true);
     }
     const [x,y]=at;
+    const sources=locationSources(x,y);
     if(x<0 || y<0 || x>D.w || y>D.h) return sayLocation(`You're in ${D.rules.city.en}, but beyond the area this map covers.`,undefined,true);
-    you={p:point(x,y), ring:Array.from({length:32},(_,i)=>{
-      const a=i/32*2*Math.PI; return point(x+accuracy*Math.cos(a),y+accuracy*Math.sin(a));
+    you={p:locationPoint(x,y,sources), focus:true, ring:Array.from({length:32},(_,i)=>{
+      const a=i/32*2*Math.PI, px=x+accuracy*Math.cos(a), py=y+accuracy*Math.sin(a);
+      return locationPoint(px,py,locationSources(px,py));
     })};
-    const inset=phone() && guide.dataset.sheet!=="closed" ? guide.getBoundingClientRect().height : 0;
-    camera.s=Math.max(camera.s,camera.fit*3);
-    const [mx,my]=locate(you.p); camera.x=mx; camera.y=my+inset/2/camera.s; panLimit(); schedule();
     const time=new Date(position.timestamp).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
     const notes=["Approximate: the map is redrawn for clarity, so your dot is placed among the streets and lines, not to scale."];
     if(away<accuracy) notes.unshift("You may be near or beyond the city limits.");
     if(accuracy>500) notes.unshift("Your device gave only a rough location.");
     sayLocation(`You are about here (±${meters} m, at ${time}).`, notes.join(" "), away<accuracy || accuracy>500);
+    const inset=phone() && guide.dataset.sheet!=="closed" ? guide.getBoundingClientRect().height : 0;
+    camera.s=Math.max(camera.s,camera.fit*3);
+    const mapBounds=svg.getBoundingClientRect(), notice=status.getBoundingClientRect();
+    const noticeBottom=notice.bottom-mapBounds.top;
+    const visibleBottom=camera.h-inset, unobscuredTop=phone()?noticeBottom+16:0;
+    const overlays=[status,$("tools"),$("north"),$("browse"),$("scale")].map(el=>el.getBoundingClientRect())
+      .filter(rect=>rect.width&&rect.height);
+    const [mx,my]=locate(you.p);
+    const clampTarget=(x,y)=>[
+      Math.max(8,Math.min(camera.w-8,x)),
+      Math.max(8,Math.min(visibleBottom-8,y))
+    ];
+    const preferred=clampTarget(camera.w/2,Math.max(visibleBottom/2,unobscuredTop));
+    const xs=[preferred[0]], ys=[preferred[1]];
+    for(const overlay of overlays) {
+      const left=overlay.left-mapBounds.left, right=overlay.right-mapBounds.left;
+      const top=overlay.top-mapBounds.top, bottom=overlay.bottom-mapBounds.top;
+      if(left>=24) xs.push(left/2);
+      if(camera.w-right>=24) xs.push((right+camera.w)/2);
+      if(top>=24) ys.push(top/2);
+      if(visibleBottom-bottom>=24) ys.push((bottom+visibleBottom)/2);
+    }
+    xs.push(camera.w*.25,camera.w*.75);
+    ys.push(visibleBottom*.25,visibleBottom*.75);
+    const unique=(values,limit)=>[...new Set(values.map(v=>Math.max(8,Math.min(limit-8,v))))];
+    const candidates=unique(xs,camera.w).flatMap(x=>unique(ys,visibleBottom).map(y=>[x,y]))
+      .sort((a,b)=>Math.hypot(a[0]-preferred[0],a[1]-preferred[1])-
+        Math.hypot(b[0]-preferred[0],b[1]-preferred[1]));
+    let best=null;
+    for(const [targetX,targetY] of candidates) {
+      camera.x=mx+(camera.w/2-targetX)/camera.s;
+      camera.y=my+(camera.h/2-targetY)/camera.s;
+      panLimit();
+      const [x,y]=pagePoint(mx,my), radius=7;
+      let score=Math.max(0,radius-x)+Math.max(0,x+radius-camera.w)+
+        Math.max(0,radius-y)+Math.max(0,y+radius-visibleBottom);
+      for(const overlay of overlays) {
+        const left=overlay.left-mapBounds.left, right=overlay.right-mapBounds.left;
+        const top=overlay.top-mapBounds.top, bottom=overlay.bottom-mapBounds.top;
+        const dx=Math.max(left-x,0,x-right), dy=Math.max(top-y,0,y-bottom);
+        score+=Math.max(0,radius-Math.hypot(dx,dy));
+      }
+      if(!best || score<best.score) best={x:camera.x,y:camera.y,score};
+      if(score===0) break;
+    }
+    if(best) {camera.x=best.x;camera.y=best.y;panLimit();}
+    schedule();
   }
   locateButton.onclick=()=>{
     if(locateButton.getAttribute("aria-busy")==="true") return;
@@ -1531,6 +1662,7 @@ function startAtlas(D, options={}) {
   new ResizeObserver(()=>{
     const {width:w,height:h}=svg.getBoundingClientRect();
     if(!w||!h) return;
+    $("map-panel").inert = phone() && guide.dataset.sheet === "full";
     const oldFit=camera.fit;
     const wasFit=!oldFit || camera.s===oldFit;
     camera.w=w; camera.h=h; camera.fit=fitScale();
@@ -1571,7 +1703,10 @@ function startAtlas(D, options={}) {
     const {width:w,height:h}=svg.getBoundingClientRect(), tw=tip.offsetWidth, th=tip.offsetHeight;
     tip.style.left=`${p[0]+14+tw>w?p[0]-14-tw:p[0]+14}px`; tip.style.top=`${p[1]+16+th>h?p[1]-12-th:p[1]+16}px`;
   }
-  svg.addEventListener("wheel",e=>{e.preventDefault();tip.hidden=true;zoom(Math.exp(-Math.max(-180,Math.min(180,e.deltaY*.9))*.003),...pointer(e));},{passive:false});
+  svg.addEventListener("wheel",e=>{
+    e.preventDefault();tip.hidden=true;if(you) you.focus=false;
+    zoom(Math.exp(-Math.max(-180,Math.min(180,e.deltaY*.9))*.003),...pointer(e));
+  },{passive:false});
   const pointers=new Map();let moved=false,start=null,target=null;
   svg.onpointerdown=e=>{
     if(e.button!==0)return;
@@ -1602,7 +1737,7 @@ function startAtlas(D, options={}) {
       if(Math.hypot(p[0]-start[0],p[1]-start[1])>3)moved=true;
       if(moved){camera.x-=(p[0]-prev[0])/camera.s;camera.y-=(p[1]-prev[1])/camera.s;}
     }
-    if(moved){svg.classList.add("dragging");panLimit();schedule();}
+    if(moved){if(you) you.focus=false;svg.classList.add("dragging");panLimit();schedule();}
   };
   svg.onpointerleave=()=>{tip.hidden=true;if(hover){hover=null;emphasize();}};
   svg.onpointerup=e=>{
@@ -1623,9 +1758,10 @@ function startAtlas(D, options={}) {
   svg.onkeydown=e=>{
     if(e.key==="+" || e.key==="=")zoom(1.65);
     else if(e.key==="-")zoom(1/1.65);
-    else if(e.key==="Home")fit();
-    else if(e.key==="Escape")choose(null);
+    else if(e.key==="Home"){if(you) you.focus=false;fit();}
+    else if(e.key==="Escape" && !(phone() && guide.dataset.sheet!=="closed"))choose(null);
     else if(e.key.startsWith("Arrow")){
+      if(you) you.focus=false;
       camera.x+=({"ArrowRight":1,"ArrowLeft":-1}[e.key]||0)*80/camera.s;
       camera.y+=({"ArrowDown":1,"ArrowUp":-1}[e.key]||0)*80/camera.s;panLimit();schedule();
     }else return;

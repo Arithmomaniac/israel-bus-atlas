@@ -222,7 +222,7 @@ summary {font-weight:650}
 #tools #locate:disabled {opacity:.5; cursor:default}
 #tools #locate[aria-busy=true] {opacity:1; color:var(--cp-link)}
 #tools #fit {font-size:13px; border-inline:1px solid var(--cp-border)}
-#scale {left:14px; bottom:12px; line-height:1.1; background:var(--cp-panel); padding:4px}
+#scale {left:14px; bottom:64px; line-height:1.1; background:var(--cp-panel); padding:4px}
 #scale span {display:block; height:4px; border:1px solid var(--cp-text); border-top:0}
 #scale span[hidden] {display:none}
 #scale small {font:10px Consolas,monospace}
@@ -243,7 +243,7 @@ footer a {color:inherit}
   #city,#style {width:100%; min-height:44px}
   #theme {min-width:44px; min-height:44px}
   .map-heading {display:none}
-  #key-entry {display:block; top:8px; left:8px; min-height:44px}
+  #key-entry {display:none}
   #north {top:14px}
   #locate-status {top:60px}
   #browse {display:flex; align-items:center; justify-content:center; gap:4px; left:8px; right:8px; bottom:max(8px,env(safe-area-inset-bottom)); min-height:48px; z-index:3; font-weight:700; box-shadow:var(--cp-shadow); border-color:var(--cp-border-strong)}
