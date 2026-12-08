@@ -320,6 +320,50 @@ def peg_background(outlines, stations, labels, edges):
     return (np.array(points), np.array(links, dtype=int).reshape(-1, 2)), parts
 
 
+# Israeli Transverse Mercator, in which the map is drawn east and south of ``origin``.
+ITM = 2039
+
+
+def georeference(origin, size, boundary=None, spacing=.005, margin=2000.):
+    """What the page needs to find a rider: a lon/lat mesh of map positions, ``spacing`` degrees
+    apart, for bilinear lookup, over the map's frame and the city's boundary, ``margin`` metres
+    wider; and the boundary's rings (a GeoJSON geometry) in map coordinates, as flat [x, y, ...] lists."""
+    to_map = Transformer.from_crs(4326, ITM, always_xy=True).transform
+    to_lonlat = Transformer.from_crs(ITM, 4326, always_xy=True).transform
+
+    def screen(lon, lat):
+        east, north = to_map(np.asarray(lon, dtype=float), np.asarray(lat, dtype=float))
+        return np.column_stack((east - origin[0], -np.asarray(north) - origin[1]))
+
+    w, h = size
+    corners = np.array([(-margin, -margin), (w+margin, -margin), (-margin, h+margin), (w+margin, h+margin)])
+    lon, lat = to_lonlat(corners[:, 0] + origin[0], -(corners[:, 1] + origin[1]))
+    rings = []
+    if boundary is not None:
+        polygons = [boundary["coordinates"]] if boundary["type"] == "Polygon" else boundary["coordinates"]
+        for polygon in polygons:
+            for ring in polygon:
+                rings.append(np.round(screen(*np.asarray(ring).T), 1).ravel().tolist())
+        points = np.vstack([np.asarray(r) for p in polygons for r in p])
+        lon = np.r_[lon, points[:, 0] - .02, points[:, 0] + .02]
+        lat = np.r_[lat, points[:, 1] - .02, points[:, 1] + .02]
+    lon0, lat0 = np.floor(np.min(lon)/spacing)*spacing, np.floor(np.min(lat)/spacing)*spacing
+    nx, ny = (int(np.ceil((np.max(v) - v0)/spacing)) + 1 for v, v0 in ((lon, lon0), (lat, lat0)))
+    grid_lon, grid_lat = np.meshgrid(lon0 + spacing*np.arange(nx), lat0 + spacing*np.arange(ny))
+    nodes = np.round(screen(grid_lon.ravel(), grid_lat.ravel()), 1)
+    return dict(lon=round(float(lon0), 6), lat=round(float(lat0), 6), step=spacing, nx=nx, ny=ny,
+                mesh=nodes.ravel().tolist(), boundary=rings)
+
+
+def mesh_point(geo, lon, lat):
+    """The page's bilinear lookup of ``georeference``'s mesh, for testing it."""
+    gx, gy = (lon - geo["lon"])/geo["step"], (lat - geo["lat"])/geo["step"]
+    i, j = min(int(gx), geo["nx"]-2), min(int(gy), geo["ny"]-2)
+    u, v = gx - i, gy - j
+    mesh = np.asarray(geo["mesh"]).reshape(geo["ny"], geo["nx"], 2)
+    return (1-v)*((1-u)*mesh[j, i] + u*mesh[j, i+1]) + v*((1-u)*mesh[j+1, i] + u*mesh[j+1, i+1])
+
+
 def element(parent, tag, **attributes):
     return ET.SubElement(parent, tag, {k.replace("_", "-"): str(v) for k, v in attributes.items()})
 
@@ -351,7 +395,7 @@ def build(processed, osm, families, site, city=DEFAULT):
     features = json.loads((processed / "route_shapes.geojson").read_text(encoding="utf-8"))["features"]
     shapes = {(f["properties"]["route_id"], f["properties"]["direction_id"]): f["geometry"]["coordinates"]
               for f in features}
-    project = Transformer.from_crs(4326, 2039, always_xy=True).transform
+    project = Transformer.from_crs(4326, ITM, always_xy=True).transform
     stop_table = table("stops.csv")
     city_en = dict(zip(stop_table["city"], stop_table["city_en"]))
 
@@ -670,6 +714,10 @@ def build(processed, osm, families, site, city=DEFAULT):
                            approved=all(row["status"].startswith("user-approved") for row in family_rows)),
                 destinations={place: dict(en=city_en.get(place, ""), routes=sorted(routes, key=number_key))
                               for place, routes in sorted(destinations.items())})
+    boundary = json.loads(city.boundary_file.read_text(encoding="utf-8")) if city.boundary_file.exists() else None
+    data["geo"] = georeference(origin, (width, height), boundary and boundary["geometry"])
+    if boundary:
+        data["geo"]["source"] = {k: boundary["properties"][k] for k in ("relation", "version", "timestamp")}
     # The family colours are this city's; the rest of the page is shared.
     css = ":root{" + "".join(f"--cp-family-{i}:{color};" for i, color in enumerate(colors)) + "}"
     css += "".join(f".f{i}{{--line:var(--cp-family-{i})}}" for i in range(len(colors)))

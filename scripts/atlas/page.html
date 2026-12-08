@@ -15,50 +15,87 @@
 <style><!--STYLE--></style>
 </head>
 <body>
-<header><div class="mark" id="mark" aria-hidden="true"></div><div><h1 lang="he">מפת האוטובוסים של <span id="city-he"></span></h1><div class="subtitle"><span id="city-en"></span> bus atlas</div></div><label class="city-pick" for="city">עיר · City</label><select id="city"></select><label class="style-pick" for="style">סגנון · Style</label><select id="style"></select><span class="edition">NETWORK ATLAS<br><time id="date"></time></span></header>
+<header>
+  <div class="mark" id="mark" aria-hidden="true"></div>
+  <div class="identity"><h1 lang="he">מפת האוטובוסים של <span id="city-he"></span></h1><div class="subtitle"><span id="city-en"></span> bus atlas · <span class="unofficial">מפה לא רשמית · Unofficial</span></div></div>
+  <div class="pickers">
+    <label class="pick"><span>עיר · City</span><select id="city"></select></label>
+    <label class="pick"><span>סגנון · Style</span><select id="style"></select></label>
+  </div>
+  <button id="theme" aria-label="Switch light or dark theme" title="Light or dark theme">◐</button>
+</header>
 <main>
-<aside id="guide" aria-label="Map guide">
-  <div class="guide-content">
-    <div class="eyebrow">מפתח המפה　/　MAP GUIDE</div>
-    <label class="heading" for="lookup">תחנות <small>Find a stop</small></label>
+<aside id="guide" aria-label="Map guide" data-sheet="closed">
+  <div class="panel-head">
+    <span class="grip" aria-hidden="true"></span>
+    <div class="tabs" role="tablist" aria-label="Map guide sections">
+      <button role="tab" id="tab-browse" aria-controls="pane-browse" aria-selected="true">קווים ותחנות <small>Browse</small></button>
+      <button role="tab" id="tab-appearance" aria-controls="pane-appearance" aria-selected="false" tabindex="-1">תצוגה <small>Appearance</small></button>
+      <button role="tab" id="tab-help" aria-controls="pane-help" aria-selected="false" tabindex="-1">עזרה <small>Help &amp; key</small></button>
+    </div>
+    <div class="sheet-buttons"><button id="sheet-size" aria-label="Expand panel">⤢</button><button id="sheet-close" aria-label="Close panel">×</button></div>
+  </div>
+  <section class="pane" id="pane-browse" role="tabpanel" aria-labelledby="tab-browse">
+    <label class="heading" for="lookup">חיפוש תחנה <small>Find a stop</small></label>
     <input id="lookup" type="search" placeholder="שם, Name or stop code" autocomplete="off">
     <div id="matches"></div>
     <section id="info" aria-live="polite" hidden></section>
-    <div class="rule"></div>
     <h2>קווים <small>Local routes</small></h2>
     <p class="hint" id="intro"></p>
-    <details id="rules-box" open><summary>מה מוצג במפה <small>What's included</small></summary><ul id="rules"></ul></details>
     <div id="palette" aria-label="Choose a route"></div>
-    <details id="layout"><summary>עיצוב המפה <small>Map layout</small></summary>
+    <details id="connections" hidden><summary>יעדים מחוץ לעיר <small>Beyond the city</small></summary><div id="cities"></div></details>
+  </section>
+  <section class="pane" id="pane-appearance" role="tabpanel" aria-labelledby="tab-appearance" hidden>
+    <h2>סגנון המפה <small>Map style</small></h2>
+    <ul class="styles">
+      <li><b>גאוגרפיה מקורית · Actual geography</b> — streets and lines where they are, to scale.</li>
+      <li><b>ניו יורק · NYC-style</b> — corridors straightened and busy neighbourhoods enlarged, still recognisable.</li>
+      <li><b>שיקגו · Chicago-style</b> — a diagram on 45° angles, easiest to read, least like the street map.</li>
+    </ul>
+    <p class="hint">Pick a style from the menu at the top, or fine-tune it here; any change gives a custom style, kept in the link.</p>
+    <div id="layout">
       <label for="bend">יישור קווים · Corridor straightening</label>
       <input id="bend" type="range" min="0" max="1000" step="1">
       <label for="enlarge">הגדלת שכונות · Neighbourhood enlargement</label>
       <input id="enlarge" type="range" min="0" max="1000" step="1">
       <label id="grid-pick"><input id="grid" type="checkbox">רשת זוויתית · Octilinear grid</label>
       <output id="layout-value" for="bend enlarge grid"></output>
-    </details>
-    <details id="connections" hidden><summary>יעדים מחוץ לעיר <small>Beyond the city</small></summary><div id="cities"></div></details>
-    <div class="rule"></div>
+    </div>
+  </section>
+  <section class="pane" id="pane-help" role="tabpanel" aria-labelledby="tab-help" hidden>
+    <h2>איך משתמשים <small>How to use</small></h2>
+    <ol class="howto">
+      <li><b>Choose a route</b> on the map or in <i>Browse</i> to see its directions, trips and stops; choose more to compare them.</li>
+      <li><b>Find a stop</b> by name or the code on its sign.</li>
+      <li><b>Zoom in</b> (scroll, pinch or +) for street detail and individual routes.</li>
+      <li><b>◎ Find me</b> shows where you are if the reported point is inside the city and this map's coverage; otherwise the map explains why it can't show a dot. The map is distorted, so the dot is approximate. Your location stays on your device.</li>
+      <li>The link in the address bar keeps the city, style and selection, ready to share.</li>
+    </ol>
+    <h2>מקרא <small>Map key</small></h2>
     <div class="keyrow"><i class="sample limited"></i><span>שירות מוגבל · Limited service<br><span id="limited-key"></span></span></div>
     <div class="keyrow" id="exit-key" hidden><i class="sample exit"></i><span>הקו ממשיך אל · Pale line and arrow: the route goes on, without stops, to the place named, with the routes going there</span></div>
     <div class="keyrow"><i class="sample terminus"></i><span>מסוף · Terminus as the buses' signs name it, with the routes ending there</span></div>
     <div class="keyrow" id="landmark-key" hidden></div>
     <div class="keyrow"><i class="station-symbol">○</i><span>מסוף או צומת קווים · Terminus or junction</span></div>
-    <div class="keyrow"><i class="station-symbol">╱</i><span>תחנה · Select a stop for routes</span></div>
-    <p class="note">Unofficial weekday snapshot. Paths follow representative MoT trips; street names come from OSM. Not live travel information.</p>
-  </div>
+    <div class="keyrow"><i class="station-symbol">╱</i><span>תחנה · Stop: select it for its routes</span></div>
+    <div class="keyrow"><i class="you-symbol"></i><span>המיקום שלך · You, with how precise the fix is</span></div>
+    <details id="rules-box"><summary>מה מוצג במפה <small>What's included</small></summary><ul id="rules"></ul></details>
+    <h2>על המפה <small>About</small></h2>
+    <p class="note"><b>Unofficial</b> weekday snapshot for <time id="date"></time>, not live travel information. Paths follow representative Ministry of Transport trips; streets, landmarks and city limits come from OpenStreetMap<span id="boundary-date"></span>.</p>
+  </section>
 </aside>
 <section id="map-panel" aria-label="Interactive network map">
   <div class="map-heading"><span class="eyebrow">מפת הרשת　/　NETWORK</span><span id="viewlevel"></span></div>
-  <button id="browse" aria-controls="guide" aria-expanded="false">קווים · Browse</button>
+  <button id="key-entry" aria-controls="guide">? מקרא · Key</button>
   <div id="north" aria-label="Approximate north">↑<small>≈ N</small></div>
-  <div id="tools" aria-label="Map controls"><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
+  <div id="locate-status" role="status" hidden><p></p><button class="dismiss" aria-label="Dismiss location">×</button></div>
+  <div id="tools" aria-label="Map controls"><button id="locate" disabled aria-label="Find my location" title="Loading the map…">◎<span> Find me</span></button><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
   <div id="scale"><span></span><small></small></div>
   <div id="busy" role="status" hidden><i></i><span></span></div>
+  <button id="browse" aria-controls="guide" aria-expanded="false">⌕ חיפוש תחנות וקווים · <span>Search stops · Browse routes</span></button>
 </section>
 </main>
-<footer><span>מפה לא רשמית · Unofficial</span><span>MoT GTFS &nbsp;·&nbsp; © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)</span><button id="theme" aria-label="Switch light or dark theme">◐</button></footer>
-<script type="application/json" id="atlas-config"><!--CONFIG--></script>
+<footer><span>MoT GTFS &nbsp;·&nbsp; © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)</span></footer><script type="application/json" id="atlas-config"><!--CONFIG--></script>
 <script><!--SCRIPT--></script>
 </body>
 </html>

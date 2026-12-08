@@ -71,25 +71,37 @@ button, input, select {font:inherit; color:inherit}
 button,summary,select {cursor:pointer}
 button {background:var(--cp-surface); border:1px solid var(--cp-border); border-radius:8px}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,#atlas:focus-visible {outline:3px solid var(--cp-link); outline-offset:-2px}
-header,footer {min-width:0; display:flex; align-items:center; gap:14px; background:var(--cp-surface); padding:12px 20px}
+header,footer {min-width:0; display:flex; align-items:center; gap:14px; background:var(--cp-surface); padding:10px 18px}
 header {border-bottom:3px solid var(--cp-text)}
 h1,h2,p {margin:0}
 h1 {font-size:clamp(19px,2.3vw,30px); letter-spacing:-.025em; line-height:1.05}
 .mark {border-radius:50%; color:var(--cp-accent-fg); background:var(--cp-accent); width:44px; height:44px; text-align:center; font-size:32px; font-weight:800; line-height:1.2}
 .subtitle {font-weight:600; color:var(--cp-text-muted); font-size:14px}
-.edition {text-align:right; white-space:nowrap; font:600 10px/1.55 Consolas,monospace; letter-spacing:.12em}
-.city-pick,.style-pick {font-size:12px; font-weight:700; white-space:nowrap}
-.city-pick {margin-left:auto}
-#city,#style {width:auto; padding:4px 6px; font-weight:600}
-main {min-width:0; min-height:0; display:grid; grid-template-columns:clamp(245px,23vw,320px) minmax(0,1fr); position:relative}
+.identity {min-width:0}
+.unofficial {color:var(--cp-accent); white-space:nowrap}
+.pickers {display:flex; gap:10px; margin-left:auto}
+.pick {display:grid; gap:1px; font-size:11px; font-weight:700; color:var(--cp-text-muted)}
+#city,#style {width:auto; min-height:34px; padding:4px 6px; font-weight:600; color:var(--cp-text)}
+#theme {font-size:18px; line-height:1; min-width:36px; min-height:36px; padding:2px 5px}
+main {min-width:0; min-height:0; display:grid; grid-template-columns:clamp(270px,25vw,340px) minmax(0,1fr); position:relative}
 aside {overflow:auto; overscroll-behavior:contain; background:var(--cp-bg-elevated); border-right:1px solid var(--cp-border)}
-.guide-content {padding:20px}
+.panel-head {position:sticky; top:0; z-index:2; background:var(--cp-bg-elevated); border-bottom:1px solid var(--cp-border)}
+.grip,.sheet-buttons {display:none}
+.tabs {display:flex}
+.tabs [role=tab] {flex:1; display:grid; padding:9px 4px 7px; border:0; border-radius:0; border-bottom:3px solid transparent; background:none; font-size:13px; font-weight:700; line-height:1.15}
+.tabs [role=tab] small {font-size:11px}
+.tabs [role=tab][aria-selected=true] {border-bottom-color:var(--cp-accent); color:var(--cp-accent)}
+.pane {padding:14px 18px 20px}
+.pane[hidden] {display:none}
+.styles,.howto {margin:6px 0 10px; padding-inline-start:18px; font-size:12.5px}
+.styles li,.howto li {margin:6px 0}
+#key-entry {position:absolute; display:none; z-index:2; min-height:36px; padding:4px 10px; font-size:12px; font-weight:700; box-shadow:var(--cp-shadow)}
 .eyebrow {font-size:10px; font-weight:700; letter-spacing:.13em; color:var(--cp-text-muted)}
 h2,.heading {display:block; font-weight:700; font-size:22px; margin:10px 0 5px}
 small {font-size:.77em; font-weight:500; color:var(--cp-text-muted)}
 h2 small,.heading small {font-size:14px; margin-left:5px}
 .hint,.note,.keyrow {color:var(--cp-text-muted); font-size:12px}
-.note {margin-top:14px}
+.pane h2:not(:first-child) {margin-top:20px}
 #palette {display:grid; gap:7px; margin:12px 0}
 .family-row {display:grid; gap:1px; padding:1px 0 1px 5px; border-left:3px solid var(--line)}
 .route-entry {display:flex; align-items:center; gap:8px; width:100%; padding:2px 4px; border:0; border-radius:6px; background:none; text-align:start}
@@ -102,7 +114,7 @@ h2 small,.heading small {font-size:14px; margin-left:5px}
 .bullet {border-radius:50%; min-width:28px; height:28px; padding:0 3px; line-height:26px; border:1px solid var(--cp-border); font-size:12px; font-weight:750; color:var(--ink); background:var(--line); display:inline-grid; place-items:center; direction:ltr}
 .bullet[aria-pressed=true],.bullet:hover {outline:2px solid var(--cp-text); outline-offset:1px}
 .bullet.limited {background:var(--cp-surface); color:var(--cp-text); border:2px dashed var(--line)}
-#rules-box {margin:8px 0 4px}
+#rules-box {margin:12px 0 4px}
 #rules-box summary {font-size:13px}
 #rules {margin:6px 0 0; padding-inline-start:16px; font-size:12px; line-height:1.3}
 #rules li {margin:5px 0}
@@ -123,7 +135,7 @@ input,select {width:100%; border:1px solid var(--cp-border-strong); border-radiu
 .chips {display:flex; gap:4px; flex-wrap:wrap; align-items:center; margin:6px 0}
 details {margin-top:16px}
 summary {font-weight:650}
-#layout label,#layout-value {display:block; font-size:12px; margin:8px 0 4px}
+#layout label,#layout-value {display:block; font-size:12px; margin:10px 0 4px}
 #layout input {accent-color:var(--cp-accent)}
 #layout input[type=range] {padding:0}
 #layout input[type=range]:disabled {opacity:.45}
@@ -201,63 +213,92 @@ summary {font-weight:650}
 #annotations .terminus-leader {stroke:var(--cp-text); stroke-width:1.2}
 #annotations [data-kind=landmark] {pointer-events:all}
 #annotations .landmark-name {fill:var(--cp-text-muted)}
-.map-heading,#north,#tools,#scale,#browse {position:absolute}
+.map-heading,#north,#tools,#scale,#browse,#locate-status {position:absolute}
+#locate-status {z-index:4; top:12px; left:50%; transform:translateX(-50%); width:min(420px,calc(100% - 24px)); display:flex; gap:8px; align-items:flex-start; padding:8px 10px; font-size:12.5px; background:var(--cp-panel-strong); border:1px solid var(--cp-border-strong); border-left:4px solid var(--cp-link); border-radius:8px; box-shadow:var(--cp-shadow)}
+#locate-status[hidden] {display:none}
+#locate-status.warn {border-left-color:var(--cp-warning)}
+#locate-status p {flex:1}
+#locate-status small {display:block}
+#locate-status .dismiss {flex:none; min-width:32px; min-height:32px; font-size:16px}
+#you {pointer-events:none}
+#you .spread {fill:color-mix(in srgb,var(--cp-link) 16%,transparent); stroke:var(--cp-link); stroke-width:1.5}
+#you .dot {fill:var(--cp-link); stroke:var(--cp-surface); stroke-width:3}
+.you-symbol {width:24px; height:14px; display:inline-grid; place-items:center}
+.you-symbol::before {content:""; width:12px; height:12px; border-radius:50%; background:var(--cp-link); border:2px solid var(--cp-surface); box-shadow:0 0 0 4px color-mix(in srgb,var(--cp-link) 22%,transparent)}
 .map-heading {top:12px; left:14px; padding:5px 8px; background:var(--cp-panel); border-radius:6px; pointer-events:none}
 #viewlevel {display:block; font-size:11px; color:var(--cp-text-muted)}
 #north {right:16px; top:10px; text-align:center; font-size:21px; font-weight:750; pointer-events:none}
 #north small {display:block; font:700 10px/1 Consolas,monospace}
 #tools {bottom:14px; left:50%; transform:translateX(-50%); display:flex; background:var(--cp-surface); border:1px solid var(--cp-border-strong); border-radius:10px; overflow:hidden}
-#tools button {min-width:36px; padding:5px; border:0; border-radius:0; font-size:18px}
+#tools button {min-width:40px; min-height:36px; padding:5px; border:0; border-radius:0; font-size:18px}
+#tools #locate {font-size:16px; padding-inline:10px; border-inline-end:1px solid var(--cp-border); white-space:nowrap}
+#tools #locate span {font-size:13px; font-weight:650}
+#tools #locate:disabled {opacity:.5; cursor:default}
+#tools #locate[aria-busy=true] {opacity:1; color:var(--cp-link)}
 #tools #fit {font-size:13px; border-inline:1px solid var(--cp-border)}
-#scale {left:14px; bottom:12px; line-height:1.1; background:var(--cp-panel); padding:4px}
+#scale {left:14px; bottom:64px; line-height:1.1; background:var(--cp-panel); padding:4px}
 #scale span {display:block; height:4px; border:1px solid var(--cp-text); border-top:0}
 #scale span[hidden] {display:none}
 #scale small {font:10px Consolas,monospace}
 #browse {display:none}
-footer {gap:12px; padding:5px 12px; font-size:11px; border-top:1px solid var(--cp-border); color:var(--cp-text-muted)}
+footer {justify-content:flex-end; padding:4px 12px; font-size:11px; border-top:1px solid var(--cp-border); color:var(--cp-text-muted)}
 footer a {color:inherit}
-footer span:first-child {margin-right:auto}
-#theme {font-size:17px; line-height:1; padding:2px 5px}
 @media(max-width:700px), (max-height:500px) and (orientation:landscape) {
   main {display:block}
-  #map-panel {width:100%;height:100%}
-  aside {display:none; position:absolute; top:42px; bottom:8px; left:8px; width:min(310px,calc(100% - 16px)); z-index:3; border:1px solid var(--cp-border-strong); border-radius:10px}
-  aside.open {display:block}
-  header {padding:8px 12px; gap:8px}
-  header > div:not(.mark) {min-width:0; flex:1 1 0}
-  .mark {width:34px;height:34px;font-size:25px}
-  .subtitle {font-size:12px}
-  .edition,.city-pick,.style-pick {display:none}
-  #city {margin-left:auto; min-width:0; max-width:30vw}
-  #style {min-width:0; max-width:30vw}
-  #browse {display:block; left:8px; top:8px; padding:5px 10px; z-index:4}
-  #tools {left:auto; right:8px; transform:none}
+  #map-panel {width:100%; height:100%}
+  header {padding:6px 10px; gap:8px; flex-wrap:wrap; padding-top:max(6px,env(safe-area-inset-top))}
+  .mark {width:32px; height:32px; font-size:23px}
+  h1 {font-size:18px}
+  .subtitle {font-size:11.5px}
+  .identity {flex:1}
+  .pickers {order:3; width:100%; margin:0; gap:6px}
+  .pick {flex:1; min-width:0}
+  .pick span {position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0)}
+  #city,#style {width:100%; min-height:44px}
+  #theme {min-width:44px; min-height:44px}
   .map-heading {display:none}
-  footer {font-size:9px; gap:4px; padding-inline:5px}
+  #key-entry {display:none}
+  #north {top:14px}
+  #locate-status {top:60px}
+  #browse {display:flex; align-items:center; justify-content:center; gap:4px; left:8px; right:8px; bottom:max(8px,env(safe-area-inset-bottom)); min-height:48px; z-index:3; font-weight:700; box-shadow:var(--cp-shadow); border-color:var(--cp-border-strong)}
+  #browse span {font-weight:500; color:var(--cp-text-muted)}
+  #tools {left:auto; right:8px; transform:none; bottom:calc(max(8px,env(safe-area-inset-bottom)) + 58px)}
+  #tools button {min-width:44px; min-height:44px}
+  #tools #locate span {display:none}
+  #scale {left:8px; bottom:calc(max(8px,env(safe-area-inset-bottom)) + 58px)}
+  main:has(#guide[data-sheet=half]) #tools {bottom:calc(55% + 8px)}
+  main:has(#guide[data-sheet=half]) #scale {display:none}
+  aside {position:absolute; z-index:5; left:0; right:0; bottom:0; height:55%; border:1px solid var(--cp-border-strong); border-bottom:0; border-radius:14px 14px 0 0; box-shadow:var(--cp-shadow); padding-bottom:env(safe-area-inset-bottom); transition:height .2s ease}
+  aside[data-sheet=closed] {display:none}
+  aside[data-sheet=full] {height:calc(100% - 6px)}
+  .panel-head {display:grid; grid-template-columns:1fr auto; padding-top:4px; border-radius:14px 14px 0 0}
+  .grip {display:block; grid-column:1/-1; justify-self:center; width:40px; height:4px; border-radius:2px; background:var(--cp-border-strong)}
+  .sheet-buttons {display:flex; align-items:center; gap:4px; padding-inline-end:6px}
+  .sheet-buttons button {min-width:44px; min-height:44px; font-size:18px}
+  .tabs [role=tab] {min-height:48px; font-size:12.5px}
+  .pane {padding:12px 14px 20px}
+  input[type=search],select {min-height:44px}
+  #layout input[type=range] {height:44px}
+  #grid-pick {min-height:44px}
+  #grid-pick input {min-width:24px; min-height:24px}
+  .route-entry {min-height:44px}
+  #matches button,#cities button,.stop-link {min-height:44px}
+  footer {font-size:9.5px; padding:2px 8px max(2px,env(safe-area-inset-bottom))}
 }
 @media(max-height:500px) and (orientation:landscape) {
-  header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px; padding-block:4px}
-  .mark {grid-row:1/3}
-  header > div:not(.mark) {grid-column:2/4}
-  #city {grid-column:2; width:100%; max-width:none; margin:0}
-  #style {grid-column:3; width:100%; max-width:none}
+  header {flex-wrap:nowrap; padding-block:4px}
+  .identity h1 {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
   .subtitle {display:none}
-}
-@media(max-width:400px) {
-  header {display:grid; grid-template-columns:34px minmax(0,1fr) minmax(0,1fr); gap:4px 8px}
-  .mark {grid-row:1/3}
-  header > div:not(.mark) {grid-column:2/4}
-  #city {grid-column:2; width:100%; max-width:none; margin:0}
-  #style {grid-column:3; width:100%; max-width:none}
-}
-@media(max-width:400px) and (max-height:500px) {
-  header {padding-block:4px}
-  .subtitle {display:none}
+  .pickers {order:0; width:auto; flex:0 1 50%; margin-left:auto}
   footer {padding-block:2px}
 }
+@media(max-width:400px) {
+  #scale {bottom:calc(max(8px,env(safe-area-inset-bottom)) + 108px)}
+}
+@media(prefers-reduced-motion:reduce) {aside {transition:none}}
 @media print {
   body {height:98vh}
-  aside,#tools,#north,#browse,#theme {display:none}
+  aside,#tools,#north,#browse,#theme,#key-entry,#locate-status,#busy {display:none}
   main {display:block}
   #map-panel {height:100%}
   * {print-color-adjust:exact}
@@ -265,50 +306,87 @@ footer span:first-child {margin-right:auto}
 </style>
 </head>
 <body>
-<header><div class="mark" id="mark" aria-hidden="true"></div><div><h1 lang="he">מפת האוטובוסים של <span id="city-he"></span></h1><div class="subtitle"><span id="city-en"></span> bus atlas</div></div><label class="city-pick" for="city">עיר · City</label><select id="city"></select><label class="style-pick" for="style">סגנון · Style</label><select id="style"></select><span class="edition">NETWORK ATLAS<br><time id="date"></time></span></header>
+<header>
+  <div class="mark" id="mark" aria-hidden="true"></div>
+  <div class="identity"><h1 lang="he">מפת האוטובוסים של <span id="city-he"></span></h1><div class="subtitle"><span id="city-en"></span> bus atlas · <span class="unofficial">מפה לא רשמית · Unofficial</span></div></div>
+  <div class="pickers">
+    <label class="pick"><span>עיר · City</span><select id="city"></select></label>
+    <label class="pick"><span>סגנון · Style</span><select id="style"></select></label>
+  </div>
+  <button id="theme" aria-label="Switch light or dark theme" title="Light or dark theme">◐</button>
+</header>
 <main>
-<aside id="guide" aria-label="Map guide">
-  <div class="guide-content">
-    <div class="eyebrow">מפתח המפה　/　MAP GUIDE</div>
-    <label class="heading" for="lookup">תחנות <small>Find a stop</small></label>
+<aside id="guide" aria-label="Map guide" data-sheet="closed">
+  <div class="panel-head">
+    <span class="grip" aria-hidden="true"></span>
+    <div class="tabs" role="tablist" aria-label="Map guide sections">
+      <button role="tab" id="tab-browse" aria-controls="pane-browse" aria-selected="true">קווים ותחנות <small>Browse</small></button>
+      <button role="tab" id="tab-appearance" aria-controls="pane-appearance" aria-selected="false" tabindex="-1">תצוגה <small>Appearance</small></button>
+      <button role="tab" id="tab-help" aria-controls="pane-help" aria-selected="false" tabindex="-1">עזרה <small>Help &amp; key</small></button>
+    </div>
+    <div class="sheet-buttons"><button id="sheet-size" aria-label="Expand panel">⤢</button><button id="sheet-close" aria-label="Close panel">×</button></div>
+  </div>
+  <section class="pane" id="pane-browse" role="tabpanel" aria-labelledby="tab-browse">
+    <label class="heading" for="lookup">חיפוש תחנה <small>Find a stop</small></label>
     <input id="lookup" type="search" placeholder="שם, Name or stop code" autocomplete="off">
     <div id="matches"></div>
     <section id="info" aria-live="polite" hidden></section>
-    <div class="rule"></div>
     <h2>קווים <small>Local routes</small></h2>
     <p class="hint" id="intro"></p>
-    <details id="rules-box" open><summary>מה מוצג במפה <small>What's included</small></summary><ul id="rules"></ul></details>
     <div id="palette" aria-label="Choose a route"></div>
-    <details id="layout"><summary>עיצוב המפה <small>Map layout</small></summary>
+    <details id="connections" hidden><summary>יעדים מחוץ לעיר <small>Beyond the city</small></summary><div id="cities"></div></details>
+  </section>
+  <section class="pane" id="pane-appearance" role="tabpanel" aria-labelledby="tab-appearance" hidden>
+    <h2>סגנון המפה <small>Map style</small></h2>
+    <ul class="styles">
+      <li><b>גאוגרפיה מקורית · Actual geography</b> — streets and lines where they are, to scale.</li>
+      <li><b>ניו יורק · NYC-style</b> — corridors straightened and busy neighbourhoods enlarged, still recognisable.</li>
+      <li><b>שיקגו · Chicago-style</b> — a diagram on 45° angles, easiest to read, least like the street map.</li>
+    </ul>
+    <p class="hint">Pick a style from the menu at the top, or fine-tune it here; any change gives a custom style, kept in the link.</p>
+    <div id="layout">
       <label for="bend">יישור קווים · Corridor straightening</label>
       <input id="bend" type="range" min="0" max="1000" step="1">
       <label for="enlarge">הגדלת שכונות · Neighbourhood enlargement</label>
       <input id="enlarge" type="range" min="0" max="1000" step="1">
       <label id="grid-pick"><input id="grid" type="checkbox">רשת זוויתית · Octilinear grid</label>
       <output id="layout-value" for="bend enlarge grid"></output>
-    </details>
-    <details id="connections" hidden><summary>יעדים מחוץ לעיר <small>Beyond the city</small></summary><div id="cities"></div></details>
-    <div class="rule"></div>
+    </div>
+  </section>
+  <section class="pane" id="pane-help" role="tabpanel" aria-labelledby="tab-help" hidden>
+    <h2>איך משתמשים <small>How to use</small></h2>
+    <ol class="howto">
+      <li><b>Choose a route</b> on the map or in <i>Browse</i> to see its directions, trips and stops; choose more to compare them.</li>
+      <li><b>Find a stop</b> by name or the code on its sign.</li>
+      <li><b>Zoom in</b> (scroll, pinch or +) for street detail and individual routes.</li>
+      <li><b>◎ Find me</b> shows where you are if the reported point is inside the city and this map's coverage; otherwise the map explains why it can't show a dot. The map is distorted, so the dot is approximate. Your location stays on your device.</li>
+      <li>The link in the address bar keeps the city, style and selection, ready to share.</li>
+    </ol>
+    <h2>מקרא <small>Map key</small></h2>
     <div class="keyrow"><i class="sample limited"></i><span>שירות מוגבל · Limited service<br><span id="limited-key"></span></span></div>
     <div class="keyrow" id="exit-key" hidden><i class="sample exit"></i><span>הקו ממשיך אל · Pale line and arrow: the route goes on, without stops, to the place named, with the routes going there</span></div>
     <div class="keyrow"><i class="sample terminus"></i><span>מסוף · Terminus as the buses' signs name it, with the routes ending there</span></div>
     <div class="keyrow" id="landmark-key" hidden></div>
     <div class="keyrow"><i class="station-symbol">○</i><span>מסוף או צומת קווים · Terminus or junction</span></div>
-    <div class="keyrow"><i class="station-symbol">╱</i><span>תחנה · Select a stop for routes</span></div>
-    <p class="note">Unofficial weekday snapshot. Paths follow representative MoT trips; street names come from OSM. Not live travel information.</p>
-  </div>
+    <div class="keyrow"><i class="station-symbol">╱</i><span>תחנה · Stop: select it for its routes</span></div>
+    <div class="keyrow"><i class="you-symbol"></i><span>המיקום שלך · You, with how precise the fix is</span></div>
+    <details id="rules-box"><summary>מה מוצג במפה <small>What's included</small></summary><ul id="rules"></ul></details>
+    <h2>על המפה <small>About</small></h2>
+    <p class="note"><b>Unofficial</b> weekday snapshot for <time id="date"></time>, not live travel information. Paths follow representative Ministry of Transport trips; streets, landmarks and city limits come from OpenStreetMap<span id="boundary-date"></span>.</p>
+  </section>
 </aside>
 <section id="map-panel" aria-label="Interactive network map">
   <div class="map-heading"><span class="eyebrow">מפת הרשת　/　NETWORK</span><span id="viewlevel"></span></div>
-  <button id="browse" aria-controls="guide" aria-expanded="false">קווים · Browse</button>
+  <button id="key-entry" aria-controls="guide">? מקרא · Key</button>
   <div id="north" aria-label="Approximate north">↑<small>≈ N</small></div>
-  <div id="tools" aria-label="Map controls"><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
+  <div id="locate-status" role="status" hidden><p></p><button class="dismiss" aria-label="Dismiss location">×</button></div>
+  <div id="tools" aria-label="Map controls"><button id="locate" disabled aria-label="Find my location" title="Loading the map…">◎<span> Find me</span></button><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
   <div id="scale"><span></span><small></small></div>
   <div id="busy" role="status" hidden><i></i><span></span></div>
+  <button id="browse" aria-controls="guide" aria-expanded="false">⌕ חיפוש תחנות וקווים · <span>Search stops · Browse routes</span></button>
 </section>
 </main>
-<footer><span>מפה לא רשמית · Unofficial</span><span>MoT GTFS &nbsp;·&nbsp; © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)</span><button id="theme" aria-label="Switch light or dark theme">◐</button></footer>
-<script type="application/json" id="atlas-config">{"city":"beit-shemesh","preset":"nyc","cities":[{"slug":"beit-shemesh","he":"בית שמש","en":"Beit Shemesh"},{"slug":"harish","he":"חריש","en":"Harish"},{"slug":"karmiel","he":"כרמיאל","en":"Karmiel"}],"presets":[{"slug":"geography","he":"גאוגרפיה מקורית","en":"Actual geography"},{"slug":"nyc","he":"מפה בסגנון ניו יורק","en":"NYC-style map"},{"slug":"chicago","he":"תרשים בסגנון שיקגו","en":"Chicago-style diagram"}],"maps":{"beit-shemesh":{"map":"maps/beit-shemesh.js","grid":"maps/beit-shemesh-grid.js"},"harish":{"map":"maps/harish.js","grid":"maps/harish-grid.js"},"karmiel":{"map":"maps/karmiel.js","grid":"maps/karmiel-grid.js"}}}</script>
+<footer><span>MoT GTFS &nbsp;·&nbsp; © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)</span></footer><script type="application/json" id="atlas-config">{"city":"beit-shemesh","preset":"nyc","cities":[{"slug":"beit-shemesh","he":"בית שמש","en":"Beit Shemesh"},{"slug":"harish","he":"חריש","en":"Harish"},{"slug":"karmiel","he":"כרמיאל","en":"Karmiel"}],"presets":[{"slug":"geography","he":"גאוגרפיה מקורית","en":"Actual geography"},{"slug":"nyc","he":"מפה בסגנון ניו יורק","en":"NYC-style map"},{"slug":"chicago","he":"תרשים בסגנון שיקגו","en":"Chicago-style diagram"}],"maps":{"beit-shemesh":{"map":"maps/beit-shemesh.js","grid":"maps/beit-shemesh-grid.js"},"harish":{"map":"maps/harish.js","grid":"maps/harish-grid.js"},"karmiel":{"map":"maps/karmiel.js","grid":"maps/karmiel-grid.js"}}}</script>
 <script>"use strict";
 
 // Shared-edge geometry for bundled bus lines. Each edge of the line graph is rounded once
@@ -661,9 +739,40 @@ function transferView(from, to, {x, y, s, w, h}, {near=8, soft=25, spread=.35}={
   const onScreen=Math.hypot(spread*w,spread*h)*Math.sqrt(6/9);
   return {x:centre[0], y:centre[1], s:wide>0 && isFinite(wide) ? onScreen/wide : s};
 }
+// A longitude and latitude on the map's undistorted plane, by the build's mesh of projected
+// points; null outside the mesh, which covers the city limits and the map with a margin.
+function geoToMap(geo, lon, lat) {
+  if(!geo || !Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(geo.step) || geo.step<=0 ||
+    !Number.isInteger(geo.nx) || geo.nx<2 || !Number.isInteger(geo.ny) || geo.ny<2 ||
+    !Array.isArray(geo.mesh) || geo.mesh.length<2*geo.nx*geo.ny) return null;
+  const gx=(lon-geo.lon)/geo.step, gy=(lat-geo.lat)/geo.step;
+  if(!(gx>-1e-9 && gy>-1e-9 && gx<geo.nx-1+1e-9 && gy<geo.ny-1+1e-9)) return null;
+  const i=Math.max(0,Math.min(geo.nx-2,Math.floor(gx))), j=Math.max(0,Math.min(geo.ny-2,Math.floor(gy))), u=gx-i, v=gy-j;
+  const m=geo.mesh, k=2*(j*geo.nx+i), r=k+2*geo.nx;
+  const at=a=>(1-v)*((1-u)*m[k+a]+u*m[k+a+2])+v*((1-u)*m[r+a]+u*m[r+a+2]);
+  return [at(0),at(1)];
+}
+// Whether a point is within rings given as flat [x,y,...] lists, holes included (even-odd).
+function insideRings(rings, x, y) {
+  let inside=false;
+  for(const ring of rings) for(let a=0,b=ring.length-2;a<ring.length;b=a,a+=2) {
+    const [x0,y0,x1,y1]=[ring[a],ring[a+1],ring[b],ring[b+1]];
+    if((y0>y)!==(y1>y) && x<(x1-x0)*(y-y0)/(y1-y0)+x0) inside=!inside;
+  }
+  return inside;
+}
+function ringsDistance(rings, x, y) {
+  let best=Infinity;
+  for(const ring of rings) for(let a=0,b=ring.length-2;a<ring.length;b=a,a+=2) {
+    const [ax,ay,bx,by]=[ring[b],ring[b+1],ring[a],ring[a+1]], dx=bx-ax, dy=by-ay;
+    const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1)));
+    best=Math.min(best,Math.hypot(x-ax-t*dx,y-ay-t*dy));
+  }
+  return best;
+}
 if(typeof module!=="undefined" && module.exports)
   module.exports={simplifyLine,roundTrack,trimTrack,offsetTrack,reverseTrack,trackEnds,trackLength,sampleTrack,
-    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip,transferView};
+    connector,bend,arrowsAlong,dashSpans,dashPolyline,polylineSpans,drawTrip,transferView,geoToMap,insideRings,ringsDistance};
 
 "use strict";
 
@@ -906,12 +1015,51 @@ function startAtlas(D, options={}) {
     if (text !== undefined) el.textContent = text;
     return el;
   };
-  const setDrawer = open => {
-    guide.classList.toggle("open", open);
-    $("browse").setAttribute("aria-expanded", String(open));
-    $("browse").textContent=open?"מפה · Show map":"קווים · Browse";
+  // The guide is a side panel, or on a phone a bottom sheet: closed, half the map or all of it.
+  const phone = () => matchMedia("(max-width:700px), (max-height:500px) and (orientation:landscape)").matches;
+  const tabs = [...guide.querySelectorAll("[role=tab]")];
+  function showTab(name, focus=false) {
+    for (const tab of tabs) {
+      const on = tab.id === "tab-"+name;
+      tab.setAttribute("aria-selected", String(on)); tab.tabIndex = on ? 0 : -1;
+      $(tab.getAttribute("aria-controls")).hidden = !on;
+      if (on && focus) tab.focus();
+    }
+  }
+  tabs.forEach((tab, i) => {
+    tab.onclick = () => showTab(tab.id.slice(4));
+    tab.onkeydown = e => {
+      const step = {ArrowRight:1, ArrowLeft:-1, Home:-i, End:tabs.length-1-i}[e.key];
+      if (step === undefined) return;
+      e.preventDefault(); showTab(tabs[(i+step+tabs.length)%tabs.length].id.slice(4), true);
+    };
+  });
+  let sheetOpener = null;
+  function setSheet(state) {
+    guide.dataset.sheet = state;
+    $("map-panel").inert = phone() && state === "full";
+    $("browse").setAttribute("aria-expanded", String(state !== "closed"));
+    $("sheet-size").textContent = state === "full" ? "⤡" : "⤢";
+    $("sheet-size").setAttribute("aria-label", state === "full" ? "Shrink panel" : "Expand panel");
+    if (state === "closed" && sheetOpener && guide.contains(document.activeElement)) sheetOpener.focus();
+  }
+  const setDrawer = (open, tab="browse") => {
+    if (open) showTab(tab);
+    if (phone()) setSheet(open ? (guide.dataset.sheet === "full" ? "full" : "half") : "closed");
   };
-  $("browse").onclick = () => setDrawer(!guide.classList.contains("open"));
+  const openFrom = (opener, tab) => {
+    sheetOpener = opener; setDrawer(true, tab);
+    if (phone()) guide.querySelector("[aria-selected=true]").focus();
+  };
+  $("browse").onclick = () => { openFrom($("browse"), "browse"); };
+  $("key-entry").onclick = () => { openFrom($("key-entry"), "help"); if (!phone()) $("tab-help").focus(); };
+  $("sheet-close").onclick = () => setSheet("closed");
+  $("sheet-size").onclick = () => setSheet(guide.dataset.sheet === "full" ? "half" : "full");
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && phone() && guide.dataset.sheet !== "closed") {
+      e.preventDefault(); e.stopPropagation(); setSheet("closed");
+    }
+  });
   const inks = D.colors.map(color => {
     const [r,g,b] = color.slice(1).match(/../g).map(v => parseInt(v,16)/255)
       .map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4);
@@ -926,12 +1074,21 @@ function startAtlas(D, options={}) {
     shopping:{name:"מרכז קניות · Shopping",d:["M-2.2,3.6A1.1,1.1 0 1 0-2.19,3.6ZM3,3.6A1.1,1.1 0 1 0 3.01,3.6Z","M-5.4,-3.9H-3.7L-2.4,1.7H3.5L4.8,-2.3H-3.1"]}};
   // The drawn network's extent at the current layout: enlarged districts may push past the frame.
   const extent = {x0:0, y0:0, x1:D.w, y1:D.h};
+  let you=null, asking=0;
   const camera = {x:D.w/2, y:D.h/2, s:0, fit:0, w:0, h:0};
   const pagePoint = (x,y) => [(x-camera.x)*camera.s+camera.w/2, (y-camera.y)*camera.s+camera.h/2];
   const mapPoint = (x,y) => [(x-camera.w/2)/camera.s+camera.x, (y-camera.h/2)/camera.s+camera.y];
-  const panLimit = () => {
-    camera.x = Math.max(extent.x0, Math.min(extent.x1, camera.x));
-    camera.y = Math.max(extent.y0, Math.min(extent.y1, camera.y));
+  const cameraKeep = () => {
+    if(!you) return null;
+    const [x,y]=locate(you.p), inset=phone() && guide.dataset.sheet!=="closed" ? guide.getBoundingClientRect().height : 0;
+    return [x,y+inset/(2*camera.s)];
+  };
+  const panLimit = keep => {
+    keep ??= cameraKeep();
+    const x0=keep?Math.min(extent.x0,keep[0]):extent.x0, x1=keep?Math.max(extent.x1,keep[0]):extent.x1;
+    const y0=keep?Math.min(extent.y0,keep[1]):extent.y0, y1=keep?Math.max(extent.y1,keep[1]):extent.y1;
+    camera.x = Math.max(x0, Math.min(x1, camera.x));
+    camera.y = Math.max(y0, Math.min(y1, camera.y));
   };
   const schedule = () => { if (!frame) frame = requestAnimationFrame(draw); };
   const fitView = () => {
@@ -997,7 +1154,29 @@ function startAtlas(D, options={}) {
   const rawVertices=decode(layout.vertices,Uint16Array);
   const graphVertex=i=>point(rawVertices[2*i]/4,rawVertices[2*i+1]/4,2,i);
   const stopIndex=new Map(layout.stopIds.map((id,i)=>[id,i]));
+  const rawStops=layout.stopIds.map(id=>[D.stops[id].x,D.stops[id].y]);
   const stopVertex=id=>point(D.stops[id].x,D.stops[id].y,3,stopIndex.get(id));
+  const locationAnchors=[
+    ...rawStops.map(([x,y],index)=>({x,y,kind:3,index})),
+    ...[rawPegs&&[1,rawPegs], [2,rawVertices]].filter(Boolean).flatMap(([kind,coordinates])=>
+      Array.from({length:coordinates.length/2},(_,index)=>({x:coordinates[2*index]/4,
+        y:coordinates[2*index+1]/4,kind,index})))
+  ];
+  function locationSources(x,y) {
+    const radius2=25**2, exact=locationAnchors.find(anchor=>anchor.kind===3 &&
+      (x-anchor.x)**2+(y-anchor.y)**2<1e-4);
+    if(exact) return [{...exact,weight:1e12}];
+    const sources=[];
+    for(const anchor of locationAnchors) {
+      const distance2=(x-anchor.x)**2+(y-anchor.y)**2;
+      if(distance2>=radius2) continue;
+      const proximity=1-distance2/radius2;
+      const weight=proximity*proximity*radius2/(distance2+.01);
+      if(weight>1e-6) sources.push({...anchor,weight});
+    }
+    return sources;
+  }
+  const locationPoint=(x,y,sources)=>Object.assign(point(x,y),{locationSources:sources});
   // The layout shown: blended levels, as weighted offsets into a point, or one grid level. With
   // neither straightening nor enlargement, the lines are at their true positions, drawn to scale.
   const view={straight:0,enlarge:0,grid:false};
@@ -1008,9 +1187,27 @@ function startAtlas(D, options={}) {
   };
   const gridIndex=()=>Math.round(view.enlarge*(E-1))*S+Math.round(view.straight*(S-1));
   function locate(p) {
-    if(gridLevel) return place(gridLevel,p[0],p[1],p[2],p[3]);
+    if(!p.locationSources?.length) {
+      if(gridLevel) return place(gridLevel,p[0],p[1],p[2],p[3]);
+      let x=0,y=0;
+      for(const [i,w] of corners){x+=w*p[i];y+=w*p[i+1];}
+      return [x,y];
+    }
+    const warped=(level,x,y)=>{
+      const base=level.field(x,y);
+      let dx=0,dy=0,total=1;
+      for(const {x:ax,y:ay,kind,index,weight} of p.locationSources) {
+        const [sx,sy]=place(level,ax,ay,kind,index), [fx,fy]=level.field(ax,ay);
+        dx+=weight*(sx-fx); dy+=weight*(sy-fy); total+=weight;
+      }
+      return [base[0]+dx/total,base[1]+dy/total];
+    };
+    if(gridLevel) return warped(gridLevel,p[0],p[1]);
     let x=0,y=0;
-    for(const [i,w] of corners){x+=w*p[i];y+=w*p[i+1];}
+    for(const [i,w] of corners) {
+      const [px,py]=warped(levels[(i-4)/2],p[0],p[1]);
+      x+=w*px; y+=w*py;
+    }
     return [x,y];
   }
   // Subdivide long source segments before projecting; warping just their end points can
@@ -1132,6 +1329,11 @@ function startAtlas(D, options={}) {
   };
   function applyLayout() {
     stopLink=null;
+    const foundAt=camera.w && you?.focus ? pagePoint(...locate(you.p)) : null;
+    const sheetTop=phone() && guide.dataset.sheet!=="closed" ?
+      guide.getBoundingClientRect().top-svg.getBoundingClientRect().top : camera.h;
+    const keepFound=foundAt && foundAt[0]>=0 && foundAt[0]<=camera.w &&
+      foundAt[1]>=0 && foundAt[1]<Math.min(camera.h,sheetTop);
     const landmarks=()=>{
       const at=new Float64Array(rawVertices.length);
       for(let i=0;i<at.length/2;i++) at.set(locate(graphVertex(i)),2*i);
@@ -1191,6 +1393,12 @@ function startAtlas(D, options={}) {
       camera.fit=fitScale();
       if(target) Object.assign(camera,{x:target.x,y:target.y,s:Math.min(maxScale(),target.s)});
       if(wasFit || camera.s<=camera.fit) fit(); else {panLimit();}
+      if(keepFound && you && !wasFit && camera.s>camera.fit) {
+        const [x,y]=locate(you.p);
+        camera.x=x-(foundAt[0]-camera.w/2)/camera.s;
+        camera.y=y-(foundAt[1]-camera.h/2)/camera.s;
+        panLimit();
+      }
     }
     for(const {el,p} of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
     const g=gridLevel&&gridIndex();
@@ -1399,6 +1607,7 @@ function startAtlas(D, options={}) {
     return card;
   }
   function choose(next, scroll=true) {
+    if(next && you) you.focus=false;
     selection=next; hover=null;
     const info=$("info"); info.replaceChildren(); info.hidden=!next;
     $("matches").replaceChildren();
@@ -1431,9 +1640,11 @@ function startAtlas(D, options={}) {
     }
     emphasize();
     remember();
-    if(next && scroll && guide.classList.contains("open")) info.scrollIntoView({block:"nearest"});
+    if(next) showTab("browse");
+    if(next && scroll && !(phone() && guide.dataset.sheet==="closed")) info.scrollIntoView({block:"nearest"});
   }
   $("date").textContent=D.date;
+  if(D.geo?.source) $("boundary-date").textContent=` (city limits as of ${D.geo.source.timestamp.slice(0,10)})`;
   $("intro").textContent=`${D.numbers.length} routes · ${D.colors.length} corridor families. Choose routes to see them together, with their directions and trips; choose a route again to take it away.`;
   // The rules deciding what the map shows, from the build's own settings.
   const R=D.rules, day=new Date(D.date+"T12:00");
@@ -1501,7 +1712,7 @@ function startAtlas(D, options={}) {
     const item=create("span",undefined); item.append(svgIcon,ICONS[k].name); $("landmark-key").append(item);
   }
   for (const [place,d] of places) {
-    const b=button(place,()=>{fit();choose({destination:place});setDrawer(false);});
+    const b=button(place,()=>{setDrawer(false);fit();choose({destination:place});});
     // Isolate each number so a Hebrew suffix (60א) does not reorder the list.
     const routes=d.routes.map(n=>`\u2068${n}\u2069`).join(" · ");
     b.append(create("small",[d.en,routes].filter(Boolean).join(" · "))); $("cities").append(b);
@@ -1530,11 +1741,149 @@ function startAtlas(D, options={}) {
     }
   };
   $("lookup").onkeydown=e=>{if(e.key==="Enter") $("matches").querySelector("button")?.click();};
-  $("in").onclick=()=>zoom(1.65); $("out").onclick=()=>zoom(1/1.65); $("fit").onclick=fit;
+  $("in").onclick=()=>zoom(1.65); $("out").onclick=()=>zoom(1/1.65);
+  $("fit").onclick=()=>{if(you) you.focus=false;fit();};
   $("theme").onclick=()=>{
     document.documentElement.dataset.theme=document.documentElement.dataset.theme==="dark"?"light":"dark";
     schedule();
   };
+
+  // Find me: the device's position, asked for on each click and never kept, placed through the
+  // build's mesh and then the shown layout, like any other point on the map. Only inside the city.
+  const youLayer=makeSvg("g",{id:"you"}); $("annotations").after(youLayer);
+  const locateButton=$("locate"), status=$("locate-status");
+  function sayLocation(text, note, warn=false) {
+    const p=status.querySelector("p"); p.replaceChildren(text);
+    if(note) p.append(create("small",note));
+    status.classList.toggle("warn",warn); status.hidden=false;
+  }
+  status.querySelector(".dismiss").onclick=()=>{
+    status.hidden=true;
+    if(locateButton.getAttribute("aria-busy")==="true") {
+      asking++;
+      locateButton.removeAttribute("aria-busy");
+    }
+  };
+  function drawYou() {
+    youLayer.replaceChildren();
+    if(!you) return;
+    let ring=you.ring.map(p=>pagePoint(...locate(p)));
+    const [x,y]=pagePoint(...locate(you.p));
+    let inside=false;
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++) {
+      const [px,py]=ring[i],[qx,qy]=ring[j];
+      if((py>y)!==(qy>y) && x<(qx-px)*(y-py)/(qy-py)+px) inside=!inside;
+    }
+    if(!inside) {
+      // Keep the fix inside a conservative footprint when the layout warps its perimeter.
+      const points=[...ring,...Array.from({length:8},(_,i)=>{
+        const angle=i/8*2*Math.PI;
+        return [x+8*Math.cos(angle),y+8*Math.sin(angle)];
+      })].sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+      const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+      const half=points=>points.reduce((h,p)=>{
+        while(h.length>1&&cross(h[h.length-2],h[h.length-1],p)<=0) h.pop();
+        h.push(p);return h;
+      },[]);
+      const lower=half(points), upper=half([...points].reverse());
+      ring=[...lower.slice(0,-1),...upper.slice(0,-1)];
+    }
+    const ringPoints=ring.map(p=>p.map(v=>v.toFixed(1)).join(","));
+    youLayer.append(makeSvg("polygon",{class:"spread",points:ringPoints.join(" ")}),
+      makeSvg("circle",{class:"dot",cx:x.toFixed(1),cy:y.toFixed(1),r:7}));
+  }
+  function found(position) {
+    const {longitude,latitude,accuracy}=position.coords, geo=D.geo;
+    if (![longitude,latitude,accuracy,position.timestamp].every(Number.isFinite) || accuracy<0)
+      return sayLocation("The browser returned an invalid location.", "No position has been shown.", true);
+    const at=geoToMap(geo,longitude,latitude), meters=Math.round(accuracy);
+    if(!at) return sayLocation("The map couldn't place this location.", "Its geographic reference doesn't cover this point; no dot is shown.", true);
+    const away=ringsDistance(geo.boundary,...at), inCity=insideRings(geo.boundary,...at);
+    if(!inCity) {
+      const km=away==null ? null : Math.max(.1,Math.round(away/100)/10);
+      const note=away<accuracy ? "The reported accuracy reaches the city limit; a dot is shown only when the reported point is inside it." :
+        km===null ? "This map only shows riders inside the city limits." :
+        `About ${km} km beyond the city limits; the map shows you only inside them.`;
+      return sayLocation("You're outside "+D.rules.city.en+".",note,true);
+    }
+    const [x,y]=at;
+    const sources=locationSources(x,y);
+    if(x<0 || y<0 || x>D.w || y>D.h) return sayLocation(`You're in ${D.rules.city.en}, but beyond the area this map covers.`,undefined,true);
+    you={p:locationPoint(x,y,sources), focus:true, ring:Array.from({length:32},(_,i)=>{
+      const a=i/32*2*Math.PI, px=x+accuracy*Math.cos(a), py=y+accuracy*Math.sin(a);
+      return locationPoint(px,py,locationSources(px,py));
+    })};
+    const time=new Date(position.timestamp).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+    const notes=["Approximate: the map is redrawn for clarity, so your dot is placed among the streets and lines, not to scale."];
+    if(away<accuracy) notes.unshift("You may be near or beyond the city limits.");
+    if(accuracy>500) notes.unshift("Your device gave only a rough location.");
+    sayLocation(`You are about here (±${meters} m, at ${time}).`, notes.join(" "), away<accuracy || accuracy>500);
+    const inset=phone() && guide.dataset.sheet!=="closed" ? guide.getBoundingClientRect().height : 0;
+    camera.s=Math.max(camera.s,camera.fit*3);
+    const mapBounds=svg.getBoundingClientRect(), notice=status.getBoundingClientRect();
+    const noticeBottom=notice.bottom-mapBounds.top;
+    const visibleBottom=camera.h-inset, unobscuredTop=phone()?noticeBottom+16:0;
+    const overlays=[status,$("tools"),$("north"),$("browse"),$("scale")].map(el=>el.getBoundingClientRect())
+      .filter(rect=>rect.width&&rect.height);
+    const [mx,my]=locate(you.p);
+    const clampTarget=(x,y)=>[
+      Math.max(8,Math.min(camera.w-8,x)),
+      Math.max(8,Math.min(visibleBottom-8,y))
+    ];
+    const preferred=clampTarget(camera.w/2,Math.max(visibleBottom/2,unobscuredTop));
+    const xs=[preferred[0]], ys=[preferred[1]];
+    for(const overlay of overlays) {
+      const left=overlay.left-mapBounds.left, right=overlay.right-mapBounds.left;
+      const top=overlay.top-mapBounds.top, bottom=overlay.bottom-mapBounds.top;
+      if(left>=24) xs.push(left/2);
+      if(camera.w-right>=24) xs.push((right+camera.w)/2);
+      if(top>=24) ys.push(top/2);
+      if(visibleBottom-bottom>=24) ys.push((bottom+visibleBottom)/2);
+    }
+    xs.push(camera.w*.25,camera.w*.75);
+    ys.push(visibleBottom*.25,visibleBottom*.75);
+    const unique=(values,limit)=>[...new Set(values.map(v=>Math.max(8,Math.min(limit-8,v))))];
+    const candidates=unique(xs,camera.w).flatMap(x=>unique(ys,visibleBottom).map(y=>[x,y]))
+      .sort((a,b)=>Math.hypot(a[0]-preferred[0],a[1]-preferred[1])-
+        Math.hypot(b[0]-preferred[0],b[1]-preferred[1]));
+    let best=null;
+    for(const [targetX,targetY] of candidates) {
+      camera.x=mx+(camera.w/2-targetX)/camera.s;
+      camera.y=my+(camera.h/2-targetY)/camera.s;
+      panLimit();
+      const [x,y]=pagePoint(mx,my), radius=7;
+      let score=Math.max(0,radius-x)+Math.max(0,x+radius-camera.w)+
+        Math.max(0,radius-y)+Math.max(0,y+radius-visibleBottom);
+      for(const overlay of overlays) {
+        const left=overlay.left-mapBounds.left, right=overlay.right-mapBounds.left;
+        const top=overlay.top-mapBounds.top, bottom=overlay.bottom-mapBounds.top;
+        const dx=Math.max(left-x,0,x-right), dy=Math.max(top-y,0,y-bottom);
+        score+=Math.max(0,radius-Math.hypot(dx,dy));
+      }
+      if(!best || score<best.score) best={x:camera.x,y:camera.y,score};
+      if(score===0) break;
+    }
+    if(best) {camera.x=best.x;camera.y=best.y;panLimit();}
+    schedule();
+  }
+  locateButton.onclick=()=>{
+    if(locateButton.getAttribute("aria-busy")==="true") return;
+    if(!D.geo?.boundary?.length) return sayLocation("Finding your location isn't available for this map.",undefined,true);
+    if(!("geolocation" in navigator)) return sayLocation("This browser can't share your location.",undefined,true);
+    if(!window.isSecureContext) return sayLocation("Finding your location needs the page to be opened over https.",undefined,true);
+    const token=++asking; you=null; schedule(); locateButton.setAttribute("aria-busy","true");
+    sayLocation("Finding your location…","Your position stays on this device; it isn't saved or sent anywhere.");
+    navigator.geolocation.getCurrentPosition(position=>{
+      if(token!==asking) return;
+      locateButton.removeAttribute("aria-busy"); found(position);
+    },error=>{
+      if(token!==asking) return;
+      locateButton.removeAttribute("aria-busy");
+      sayLocation({1:"Location permission was denied.",2:"Your location isn't available right now.",3:"Finding your location took too long."}[error.code] ||
+        "Your location couldn't be found.", error.code===1 ? "Allow location for this site in your browser's settings to use Find me." : "Try again in a moment.", true);
+    },{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+  };
+  locateButton.disabled=false; locateButton.title="Show where you are, if you're in the city";
 
   const ctx=document.createElement("canvas").getContext("2d"), widths=new Map();
   function textWidth(text,size,weight) {
@@ -2084,10 +2433,12 @@ function startAtlas(D, options={}) {
     $("scale").firstElementChild.hidden=!trueScale;
     $("scale").lastElementChild.textContent=trueScale?`≈ ${meters>=1000?meters/1000+" km":meters+" m"}`:"לא לפי קנה מידה · Not to scale";
     annotations(detail);
+    drawYou();
   }
   new ResizeObserver(()=>{
     const {width:w,height:h}=svg.getBoundingClientRect();
     if(!w||!h) return;
+    $("map-panel").inert = phone() && guide.dataset.sheet === "full";
     const oldFit=camera.fit;
     const wasFit=!oldFit || camera.s===oldFit;
     camera.w=w; camera.h=h; camera.fit=fitScale();
@@ -2128,7 +2479,10 @@ function startAtlas(D, options={}) {
     const {width:w,height:h}=svg.getBoundingClientRect(), tw=tip.offsetWidth, th=tip.offsetHeight;
     tip.style.left=`${p[0]+14+tw>w?p[0]-14-tw:p[0]+14}px`; tip.style.top=`${p[1]+16+th>h?p[1]-12-th:p[1]+16}px`;
   }
-  svg.addEventListener("wheel",e=>{e.preventDefault();tip.hidden=true;zoom(Math.exp(-Math.max(-180,Math.min(180,e.deltaY*.9))*.003),...pointer(e));},{passive:false});
+  svg.addEventListener("wheel",e=>{
+    e.preventDefault();tip.hidden=true;if(you) you.focus=false;
+    zoom(Math.exp(-Math.max(-180,Math.min(180,e.deltaY*.9))*.003),...pointer(e));
+  },{passive:false});
   const pointers=new Map();let moved=false,start=null,target=null;
   svg.onpointerdown=e=>{
     if(e.button!==0)return;
@@ -2159,7 +2513,7 @@ function startAtlas(D, options={}) {
       if(Math.hypot(p[0]-start[0],p[1]-start[1])>3)moved=true;
       if(moved){camera.x-=(p[0]-prev[0])/camera.s;camera.y-=(p[1]-prev[1])/camera.s;}
     }
-    if(moved){svg.classList.add("dragging");panLimit();schedule();}
+    if(moved){if(you) you.focus=false;svg.classList.add("dragging");panLimit();schedule();}
   };
   svg.onpointerleave=()=>{tip.hidden=true;if(hover){hover=null;emphasize();}};
   svg.onpointerup=e=>{
@@ -2171,7 +2525,7 @@ function startAtlas(D, options={}) {
         if(target.dataset.stop)stopAt(target.dataset.stop,false,true);
         else if(target.dataset.destination)choose({destination:target.dataset.destination});
         else pickRoute(target.dataset.route,e);
-        if(matchMedia("(max-width:700px), (max-height:500px) and (orientation:landscape)").matches)setDrawer(true);
+        if(phone())setDrawer(true);
         $("info").scrollIntoView({block:"nearest"});
       }
     }
@@ -2180,9 +2534,10 @@ function startAtlas(D, options={}) {
   svg.onkeydown=e=>{
     if(e.key==="+" || e.key==="=")zoom(1.65);
     else if(e.key==="-")zoom(1/1.65);
-    else if(e.key==="Home")fit();
-    else if(e.key==="Escape")choose(null);
+    else if(e.key==="Home"){if(you) you.focus=false;fit();}
+    else if(e.key==="Escape" && !(phone() && guide.dataset.sheet!=="closed"))choose(null);
     else if(e.key.startsWith("Arrow")){
+      if(you) you.focus=false;
       camera.x+=({"ArrowRight":1,"ArrowLeft":-1}[e.key]||0)*80/camera.s;
       camera.y+=({"ArrowDown":1,"ArrowUp":-1}[e.key]||0)*80/camera.s;panLimit();schedule();
     }else return;

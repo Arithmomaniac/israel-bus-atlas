@@ -1,16 +1,20 @@
 import unittest
 
 import numpy as np
+from pyproj import Transformer
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 
 from scripts import render_map
 from scripts.cities import CITIES
 from scripts.render_map import (
+    ITM,
     drawing_order,
     end_together,
+    georeference,
     headsign_place,
     leave,
+    mesh_point,
     osm_names,
     outward,
     road_name,
@@ -138,6 +142,35 @@ class DrawingOrderTests(unittest.TestCase):
         # Families by trips a day: 0 has 78, 1 has 60, 2 has 150; route 7 is limited, though busier.
         self.assertEqual(drawing_order(directions, family),
                          [("2", "c"), ("12", "d"), ("1", "b"), ("1", "a"), ("7", "f"), ("5", "e")])
+
+
+class GeoreferenceTests(unittest.TestCase):
+    # Harish's centre, and a map origin with ITM's northing inverted, as render_map draws it.
+    to_itm = Transformer.from_crs(4326, ITM, always_xy=True).transform
+    east, north = to_itm(35.045, 32.46)
+    origin = np.floor([east - 3000, -north - 2500])
+
+    def screen(self, lon, lat):
+        east, north = self.to_itm(lon, lat)
+        return np.array([east - self.origin[0], -north - self.origin[1]])
+
+    def test_the_mesh_finds_a_rider_on_the_map_within_a_metre(self):
+        geo = georeference(self.origin, (6000, 5000))
+        rng = np.random.default_rng(1)
+        for lon, lat in zip(rng.uniform(35.02, 35.07, 40), rng.uniform(32.44, 32.48, 40)):
+            self.assertLess(np.hypot(*(mesh_point(geo, lon, lat) - self.screen(lon, lat))), 1)
+        np.testing.assert_allclose(mesh_point(geo, 35.045, 32.46), [3000, 2500], atol=1)
+
+    def test_the_boundary_is_in_map_coordinates_and_the_mesh_covers_it(self):
+        square = [[35.0, 32.4], [35.1, 32.4], [35.1, 32.5], [35.0, 32.5], [35.0, 32.4]]
+        hole = [[35.04, 32.45], [35.05, 32.45], [35.05, 32.46], [35.04, 32.45]]
+        geo = georeference(self.origin, (6000, 5000), {"type": "Polygon", "coordinates": [square, hole]})
+        self.assertEqual(len(geo["boundary"]), 2)
+        np.testing.assert_allclose(geo["boundary"][0][:2], self.screen(35.0, 32.4), atol=.1)
+        # North is up: the northern edge has the smaller y.
+        self.assertLess(geo["boundary"][0][5], geo["boundary"][0][3])
+        self.assertLessEqual(geo["lon"], 35.0 - .02)
+        self.assertGreaterEqual(geo["lat"] + geo["step"]*(geo["ny"]-1), 32.5 + .02)
 
 
 if __name__ == "__main__":

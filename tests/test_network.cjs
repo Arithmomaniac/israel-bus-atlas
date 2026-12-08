@@ -216,3 +216,24 @@ test("a view zooms by the factor the landmarks around it were stretched", () => 
 test("a view is left alone when there are no landmarks to follow", () => {
   sameView(transferView([], [], view), view);
 });
+const {geoToMap, insideRings, ringsDistance} = require("../scripts/atlas/network.js");
+
+test("geoToMap interpolates the mesh and refuses points beyond it", () => {
+  // A 3×2 mesh 0.01° apart whose nodes sit 1000 map units apart, north up.
+  const geo = {lon: 35, lat: 31, step: .01, nx: 3, ny: 2, mesh: [0,1000, 1000,1000, 2000,1000, 0,0, 1000,0, 2000,0]};
+  assert.deepEqual(geoToMap(geo, 35.015, 31.005).map(v => Math.round(v)), [1500, 500]);
+  assert.deepEqual(geoToMap(geo, 35.02, 31.01).map(v => Math.round(v)+0), [2000, 0]);
+  assert.equal(geoToMap(geo, 34.999, 31.005), null);
+  assert.equal(geoToMap(geo, 35.01, 31.011), null);
+  assert.equal(geoToMap(geo, NaN, 31.005), null);
+  assert.equal(geoToMap({...geo, nx: 1}, 35.01, 31.005), null);
+});
+
+test("insideRings honours holes and ringsDistance measures to the nearest edge", () => {
+  const rings = [[0,0, 100,0, 100,100, 0,100, 0,0], [40,40, 60,40, 60,60, 40,60, 40,40]];
+  assert.equal(insideRings(rings, 10, 10), true);
+  assert.equal(insideRings(rings, 50, 50), false);
+  assert.equal(insideRings(rings, 150, 50), false);
+  assert.equal(ringsDistance(rings, 150, 50), 50);
+  assert.equal(ringsDistance(rings, 50, 50), 10);
+});
