@@ -430,10 +430,9 @@ def pale_steps(edges, walks, directions, serving, where, sources, reach=20., ali
     result = {}
     for key in directions:
         line, lengths = lines[key]
-        # Every pass of this direction by another route's serving stop, its way: a stop it calls
-        # at on one lap is still passed on another, and its own calls bound each stretch.
-        # Every distance along this direction where another route serving a stop passes it, by rule
-        # and stop, from all the routes serving it; within 50 m they are one passage of the stop.
+        # Every distance along this direction where another route serving a stop passes it, its
+        # way, by rule and stop, from all the routes serving it; within 50 m they are one passage.
+        # A stop it calls at on one lap still counts where it passes it on another.
         at = {rule: defaultdict(list) for rule in serving[key]}
         for s, point, h, number, ok in calls:
             if number == key[0]:

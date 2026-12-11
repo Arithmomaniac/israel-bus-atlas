@@ -307,7 +307,9 @@ function startAtlas(D, options={}) {
   // sparse direction of a route serving the city is drawn while that route is chosen or hovered.
   const sparseTrips=new Set(D.sparse?.trips||[]), sparseRoutes=new Set(D.sparse?.routes||[]);
   const routeOf=new Map(Object.entries(D.lines).flatMap(([n,ls])=>ls.map(l=>[l.id,n])));
-  const switchedOn=new Set(startQuery.getAll("add").filter(n=>D.lines[n]));
+  // A link from when these routes were a separate intercity map shows them all.
+  const ticked=q=>q.get("intercity")==="1" && !q.has("add") ? [...(D.sparse?.routes||[])] : q.getAll("add").filter(n=>D.lines[n]);
+  const switchedOn=new Set(ticked(startQuery));
   const routeOn=n=>sparseRoutes.has(n) ? switchedOn.has(n) : !excluded.has(n);
   // Hovering a route in the key previews it, but not one the rider has hidden. Fit ignores hover.
   const lineHidden=(n,id,withHover=true)=>{
@@ -1099,7 +1101,7 @@ function startAtlas(D, options={}) {
   // rememberLayout set; the layout controls keep it.
   function remember() {
     const q=new URLSearchParams(location.search), s=selection;
-    for(const key of ["route","trip","stop","destination","hide","exclude","add"]) q.delete(key);
+    for(const key of ["route","trip","stop","destination","hide","exclude","add","intercity"]) q.delete(key);
     for(const n of switchedOn) q.append("add",n);
     for(const n of excluded) q.append("exclude",n);
     if(s?.routes){for(const n of s.routes){q.append("route",n);if(s.trips?.[n])q.append("trip",s.trips[n]);}}
@@ -1975,7 +1977,7 @@ function startAtlas(D, options={}) {
   function recall(kept) {
     const routes=kept.getAll("route").filter(n=>D.lines[n]);
     hideOthers=kept.get("hide")==="1";
-    const on=kept.getAll("add").filter(n=>D.lines[n]).join();
+    const on=ticked(kept).join();
     if(on!==[...switchedOn].join()) {
       switchedOn.clear(); for(const n of on.split(",").filter(Boolean)) switchedOn.add(n);
     }
