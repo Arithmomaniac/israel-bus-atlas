@@ -106,8 +106,11 @@ class RoadNetwork:
 
 @cache
 def city_limits(city):
-    """The city's municipal limits (``City.boundary_file``) in ITM, or None where none is saved."""
+    """The city's municipal limits (``City.boundary_file``) in ITM, or None for a city without a boundary
+    relation; a city with one must have its file, since which stops count depends on it."""
     if not city.boundary_file.exists():
+        if city.boundary:
+            raise FileNotFoundError(f"{city.boundary_file} is missing: run scripts.fetch_boundary --city {city.slug}")
         return None
     limits = shapely.geometry.shape(json.loads(city.boundary_file.read_text(encoding="utf-8"))["geometry"])
     return shapely.transform(limits, lambda xy: np.column_stack(ITM.transform(*xy.T)))

@@ -1,3 +1,4 @@
+import dataclasses
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -124,6 +125,11 @@ class RouteClassificationTests(unittest.TestCase):
                 ("3856", "נחם", "איזור התעשיה נשר", 15)]])
         with limits():
             self.assertEqual(edge_stops(stops, CITIES["beit-shemesh"]).tolist(), [True, True, False, False, False, False])
+
+    def test_a_city_with_a_boundary_relation_needs_its_boundary_file(self):
+        stops = pd.DataFrame([{"street": "38", "city": "חריש", "stop_name": "", **at_depth(10)}])
+        with self.assertRaises(FileNotFoundError):
+            edge_stops(stops, dataclasses.replace(CITIES["harish"], slug="nowhere"))
 
     def test_a_limited_run_to_or_from_a_school_is_left_out(self):
         real = ("", "")

@@ -645,6 +645,20 @@ class LayoutBrowserTests(unittest.TestCase):
                     and scale["y"] < tools["y"] + tools["height"] and tools["y"] < scale["y"] + scale["height"]
                 )
 
+    def test_a_destination_from_the_search_fits_the_closed_sheet_viewport(self):
+        page = self.page
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.goto(f"{ATLAS}?city=harish")
+        scale = "world => Number(world.getAttribute('transform').match(/scale\\(([^)]+)\\)/)[1])"
+        initial_scale = page.locator("#world").evaluate(scale)
+        page.locator("#browse").click()
+        expect(page.locator("#guide")).to_have_attribute("data-sheet", "half")
+        page.locator("#lookup").fill("Hadera")
+        page.locator("#matches button").first.click()
+        expect(page.locator("#guide")).to_be_hidden()
+        self.assertIn("destination=", page.url)
+        self.assertAlmostEqual(page.locator("#world").evaluate(scale), initial_scale, places=4)
+
     def test_unticking_a_route_hides_it_and_choosing_it_shows_it_again(self):
         page = self.page
         line = page.locator('#overview path[data-route="1"]').first
