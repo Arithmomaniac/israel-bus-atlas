@@ -1,14 +1,29 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pandas as pd
-from shapely.geometry import LineString
+from shapely.geometry import LineString, box
 
 from scripts.cities import CITIES
 from scripts.corridors import (
-    ITM, RoadSegment, Sample, city_section, classify_routes, compare_stops, consolidate_corridors, families,
-    match_shape, road_usage,
+    ITM, RoadSegment, Sample, city_section, classify_routes, compare_stops, consolidate_corridors, edge_stops, families,
+    match_shape, pale_spans, road_usage, serving_stops,
 )
+
+
+# City limits for tests: a 4 km square, and a stop's position (``stop_lon``, ``stop_lat``) this many metres
+# inside its western edge, or outside where negative.
+LIMITS = box(200000, 700000, 204000, 704000)
+
+
+def limits():
+    return patch("scripts.corridors.city_limits", return_value=LIMITS)
+
+
+def at_depth(depth):
+    lon, lat = ITM.transform(200000+depth, 702000, direction="INVERSE")
+    return {"stop_lon": str(lon), "stop_lat": str(lat)}
 
 
 class RouteClassificationTests(unittest.TestCase):
@@ -30,29 +45,85 @@ class RouteClassificationTests(unittest.TestCase):
             for trip, calls in trips.items() for sequence, (city, name, (pickup, drop_off)) in enumerate(calls)
         ])
         result = classify_routes(routes, stops).set_index("rep_trip")
-        self.assertEqual(result["kind"].to_dict(), {"whole": "urban", "leaving": "urban", "express": "intercity"})
+        self.assertEqual(result["kind"].to_dict(), {"whole": "urban", "leaving": "urban", "express": "sparse"})
         self.assertEqual(result.loc["whole", "to_city"], "")
         self.assertEqual(result.loc["leaving", ["from_city", "to_city", "section_first", "section_last"]].tolist(),
                          ["", "ירושלים", 0, 3])
 
-    def test_stops_on_a_highway_through_the_city_do_not_make_a_route_local(self):
+    def test_junctions_on_a_highway_at_the_citys_edge_do_not_make_a_route_local(self):
         real, rail = ("", ""), "ת. רכבת כרמיאל/רציפים"
+        # Within the edge of the city's limits: junctions on its highway, and a town street that still counts.
+        junction, by_town = ("85", "", 15), ("דרור", "", 15)
         trips = {
-            # Highway 85 junctions and two stops in town: an intercity route passing by.
-            "passing": [("85", ""), ("85", ""), ("85", ""), ("", rail), ("דרור", ""), (None, "")],
-            # Junction stops do not stop three in town, the rail station among them, from counting;
-            # the line still runs to them.
-            "through": [("85", ""), ("", rail), ("החרושת", ""), ("הנפח", ""), ("85", ""), (None, "")],
+            # Highway junctions and two stops in town: a route passing by.
+            "passing": [junction, junction, junction, ("", rail, 900), ("דרור", "", 900), None],
+            # Junctions do not stop three in town from counting, the rail station with no street and a
+            # numbered road deep in town among them; the line still runs to them.
+            "through": [junction, ("", rail, 900), ("784", "", 900), by_town, junction, None],
         }
         routes = pd.DataFrame([{"rep_trip": trip, "short_name": trip, "trips_day": "20"} for trip in trips])
         stops = pd.DataFrame([
-            {"trip_id": trip, "stop_sequence": sequence, "city": "כרמיאל" if street is not None else "צפת",
-             "street": street or "", "stop_name": name, "pickup_type": real[0], "drop_off_type": real[1]}
-            for trip, calls in trips.items() for sequence, (street, name) in enumerate(calls)
+            {"trip_id": trip, "stop_sequence": sequence, "city": "כרמיאל" if call else "צפת",
+             "street": call[0] if call else "", "stop_name": call[1] if call else "", "pickup_type": real[0],
+             "drop_off_type": real[1], **at_depth(call[2] if call else -500)}
+            for trip, calls in trips.items() for sequence, call in enumerate(calls)
         ])
-        result = classify_routes(routes, stops, CITIES["karmiel"]).set_index("rep_trip")
-        self.assertEqual(result["kind"].to_dict(), {"passing": "intercity", "through": "urban"})
+        with limits():
+            result = classify_routes(routes, stops, CITIES["karmiel"]).set_index("rep_trip")
+        self.assertEqual(result["kind"].to_dict(), {"passing": "sparse", "through": "urban"})
         self.assertEqual(result.loc["through", ["section_first", "section_last"]].tolist(), [0, 4])
+
+    def test_a_route_on_the_same_roads_both_ways_serves_the_city_only_if_both_directions_do(self):
+        # Route 1 runs along one street both ways, serving it outbound and only dropping off inbound;
+        # route 2 does the same but comes back by a street 500 m away.
+        both, alight = ("", ""), ("1", "0")
+        street, other = [(x, 2000) for x in range(1000, 3001, 500)], [(x, 2500) for x in range(3000, 999, -500)]
+        trips = {("1", "0"): (street, both), ("1", "1"): (street[::-1], alight),
+                 ("2", "0"): (street, both), ("2", "1"): (other, alight)}
+        routes = pd.DataFrame([{"rep_trip": f"{n}-{d}", "short_name": n, "route_id": n+d, "direction_id": d,
+                                "trips_day": "20"} for n, d in trips])
+        stops = pd.DataFrame([
+            {"trip_id": f"{n}-{d}", "stop_sequence": k, "city": "כרמיאל", "stop_name": "", "pickup_type": kind[0],
+             "drop_off_type": kind[1], **dict(zip(("stop_lon", "stop_lat"), map(str, ITM.transform(200000+x, 700000+y, direction="INVERSE"))))}
+            for (n, d), (points, kind) in trips.items() for k, (x, y) in enumerate(points)])
+        shapes = {(n+d, d): list(zip(*ITM.transform(*zip(*[(200000+x, 700000+y) for x, y in points]), direction="INVERSE")))
+                  for (n, d), (points, _) in trips.items()}
+        with limits():
+            result = classify_routes(routes, stops, CITIES["karmiel"], shapes).set_index("rep_trip")
+        self.assertEqual(result["kind"].to_dict(), {"1-0": "sparse", "1-1": "sparse", "2-0": "urban", "2-1": "sparse"})
+
+    def test_a_service_is_paired_with_its_own_return_not_another_operators_with_its_number(self):
+        both, alight = ("", ""), ("1", "0")
+        street = [(x, 2000) for x in range(1000, 3001, 500)]
+        # Two operators' route 1 on one street: A's serves it, B's only drops off.
+        trips = {("A", "0"): (street, both), ("B", "1"): (street[::-1], alight)}
+        routes = pd.DataFrame([{"rep_trip": a, "short_name": "1", "route_id": a+d, "direction_id": d, "agency": a,
+                                "route_desc": f"{a}1-{d}-#", "trips_day": "20"} for a, d in trips])
+        stops = pd.DataFrame([
+            {"trip_id": a, "stop_sequence": k, "city": "כרמיאל", "stop_name": "", "pickup_type": kind[0],
+             "drop_off_type": kind[1], **dict(zip(("stop_lon", "stop_lat"), map(str, ITM.transform(200000+x, 700000+y, direction="INVERSE"))))}
+            for (a, d), (points, kind) in trips.items() for k, (x, y) in enumerate(points)])
+        shapes = {(a+d, d): list(zip(*ITM.transform(*zip(*[(200000+x, 700000+y) for x, y in points]), direction="INVERSE")))
+                  for (a, d), (points, _) in trips.items()}
+        with limits():
+            result = classify_routes(routes, stops, CITIES["karmiel"], shapes).set_index("rep_trip")
+        self.assertEqual(result["kind"].to_dict(), {"A": "urban", "B": "sparse"})
+        # The same holds for two branches of one operator's line.
+        routes["agency"], routes["route_desc"] = "X", ["11-1-0", "11-2-1"]
+        with limits():
+            result = classify_routes(routes, stops, CITIES["karmiel"], shapes).set_index("rep_trip")
+        self.assertEqual(result["kind"].to_dict(), {"A": "urban", "B": "sparse"})
+
+    def test_only_a_road_or_streetless_stop_near_or_beyond_the_limits_is_an_edge_junction(self):
+        stops = pd.DataFrame([
+            {"street": street, "city": city, "stop_name": name, **at_depth(depth)}
+            for street, city, name, depth in [
+                ("38", "בית שמש", "", 30), ("", "בית שמש", "", -200), ("38", "בית שמש", "", 400),
+                # A town street at the limits, and stops the city adds that lie beyond them.
+                ("שדרות הרב הרצוג", "בית שמש", "", -5), ("38", "מפעלי נחם הר טוב", "", -100),
+                ("3856", "נחם", "איזור התעשיה נשר", 15)]])
+        with limits():
+            self.assertEqual(edge_stops(stops, CITIES["beit-shemesh"]).tolist(), [True, True, False, False, False, False])
 
     def test_a_limited_run_to_or_from_a_school_is_left_out(self):
         real = ("", "")
@@ -86,6 +157,33 @@ class RouteClassificationTests(unittest.TestCase):
         row = SimpleNamespace(from_city="", to_city="ירושלים", section_first=1, section_last=3)
         section = LineString(zip(*ITM.transform(*zip(*city_section(shape, trip_stops, row)))))
         self.assertAlmostEqual(section.length, 1820, delta=1)
+
+
+class PaleStretchTests(unittest.TestCase):
+    def test_stops_serve_the_city_by_the_rule_chosen(self):
+        board, real, alight, neither = ("0", "1"), ("", ""), ("1", "0"), ("1", "1")
+        # The second stop is a highway junction at the city's edge.
+        calls = [("כרמיאל", "", 900, board), ("כרמיאל", "85", 15, real), ("כרמיאל", "", 900, alight),
+                 ("כרמיאל", "", 900, neither), ("כרמיאל", "", 900, real), ("צפת", "", -500, real),
+                 ("כרמיאל", "", 900, alight)]
+        trip = pd.DataFrame([{"city": city, "street": street, "stop_name": "", "pickup_type": p, "drop_off_type": d,
+                              **at_depth(depth)} for city, street, depth, (p, d) in calls])
+        with limits():
+            rules = serving_stops(trip, CITIES["karmiel"])
+        # The first stop needs only boarding and the last only alighting; the highway counts only for "all".
+        self.assertEqual(rules["strict"].tolist(), [True, False, False, False, True, False, True])
+        self.assertEqual(rules["all"].tolist(), [True, True, True, False, True, False, True])
+
+    def test_a_line_is_pale_beyond_its_serving_stops_and_where_it_skips_stops(self):
+        along = [0, 100, 200, 1200, 1300, 1500]
+        serving = [False, True, True, True, True, False]
+        # Three stops passed between 200 and 1200, and one between 1300 and 1500.
+        skipped = [400, 600, 800, 1400]
+        self.assertEqual(pale_spans(along, serving, skipped), [[0, 100], [200, 1200], [1300, 1500]])
+        self.assertEqual(pale_spans(along, serving, skipped[:2]), [[0, 100], [1300, 1500]])
+        # A skipped stop beside one it calls at is the same stop's other platform.
+        self.assertEqual(pale_spans(along, serving, [210, 600, 800]), [[0, 100], [1300, 1500]])
+        self.assertEqual(pale_spans(along, [True]+[False]*5, [], 1600), [[0, 1600]])
 
 
 class MatchingTests(unittest.TestCase):

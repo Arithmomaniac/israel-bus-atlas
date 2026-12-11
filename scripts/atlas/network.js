@@ -260,12 +260,16 @@ function bend(from, to, start, end) {
 // and end-node keys; `graph.nodes` maps each node to the widest incident bundle. Edges are
 // trimmed back from a junction to leave room for the connecting curve, except where the bus
 // turns back (more than 120°): that loop is drawn out at the junction itself rather than
-// across the lanes of the lines that continue through it. With `dash`, `dashed` is the trip's
-// line in dashes fixed to each edge's lane and each connecting curve (see `dashSpans`).
-// Steps before `city[0]` and from `city[1]` are the roads it comes in and leaves by, beyond the
-// city: drawn on their own, as `before` and `after`, never dashed. Each meets the city's line
-// halfway round the curve between them.
-function drawTrip(graph, steps, group, dash, city=[0,steps.length]) {
+// across the lanes of the lines that continue through it. With `dash`, each part's `dashed` is
+// its line in dashes fixed to each edge's lane and each connecting curve (see `dashSpans`), and
+// `dashed` the rest's. Steps before `city[0]` and from `city[1]` are the roads it comes in and
+// leaves by, beyond the city: drawn on their own, as `before` and `after`. `pale` lists stretches
+// of the city section, as [from, to] positions along the steps (step i runs from i to i+1), drawn
+// on their own as `pale`: where the bus does not serve the city. Pieces of
+// different kinds meet halfway round the curve between two steps, or where a stretch begins
+// within a step. `d`, `points` and `runs` are the rest, the line in full; `arrows` mark the
+// direction along the whole city section.
+function drawTrip(graph, steps, group, dash, city=[0,steps.length], pale=[]) {
   const {spec,edges,nodes}=graph;
   const heading=([e,dir],end)=>{
     const {t0,t1}=trackEnds(edges[e].track), t=(end===1)===(dir>0)?t1:t0;
@@ -276,9 +280,18 @@ function drawTrip(graph, steps, group, dash, city=[0,steps.length]) {
     const a=heading(steps[i],1), b=heading(steps[i+1],0);
     return a[0]*b[0]+a[1]*b[1]<-.5;
   };
-  const [i0,i1]=city, part=[0,1,2].map(()=>({d:"",points:[]})), of=i=>i<i0?0:i<i1?1:2;
-  const line=pts=>pts.map(p=>"L"+xy(p)).join("");
-  let dashed="", prev=null;
+  const [i0,i1]=city, cuts=pale.flat().filter(u=>u>i0 && u<i1);
+  const kindAt=u=>u<i0?"before":u>i1?"after":pale.some(([a,b])=>u>a && u<b)?"pale":"dark";
+  // Each step in pieces of one kind.
+  const segs=steps.flatMap((_,i)=>{
+    const at=[i,...cuts.filter(u=>u>i && u<i+1).sort((a,b)=>a-b),i+1];
+    return at.slice(1).map((u1,k)=>({i,u0:at[k],u1,kind:kindAt((at[k]+u1)/2)}));
+  });
+  segs.forEach((s,k)=>{s.k=k;});
+  const runs=[], line=pts=>pts.map(p=>"L"+xy(p)).join("");
+  let run=null, prev=null;
+  const dashed={dark:"",before:"",after:"",pale:""};
+  const open=(kind,p)=>{run={kind,d:"M"+xy(p),points:[p]};runs.push(run);};
   steps.forEach(([e,dir],i)=>{
     const edge=edges[e], ends=dir>0?edge.ends:[edge.ends[1],edge.ends[0]];
     const trim=key=>Math.min(1.25*nodes.get(key)+2*spec.pitch,.4*edge.length);
@@ -286,36 +299,53 @@ function drawTrip(graph, steps, group, dash, city=[0,steps.length]) {
     const last=reverses(i) ? 0 : trim(ends[1]);
     const offset=spec.pitch*(edge.index.get(group)-(edge.groups.length-1)/2);
     let centre=dir>0?trimTrack(edge.track,first,last):trimTrack(edge.track,last,first);
-    let piece=offsetTrack(centre,offset), along="";
-    const p=part[of(i)];
-    if(dash && of(i)===1) {
-      const lane=offsetTrack(edge.track,offset), [lo,hi]=dir>0?[first,edge.length-last]:[last,edge.length-first];
-      const starts=i===0, ends=i===steps.length-1;
-      along=dashTrack(lane,dash,laneDistance(edge.track,lane,lo),laneDistance(edge.track,lane,hi),
-        dir>0?starts:ends,dir>0?ends:starts,dir<0);
-    }
+    let piece=offsetTrack(centre,offset);
     if(dir<0) {centre=reverseTrack(centre);piece=reverseTrack(piece);}
-    const c=trackEnds(centre), lane=trackEnds(piece);
-    if(!prev) {p.d="M"+xy(lane.p0);p.points.push(lane.p0);}
+    const c=trackEnds(centre), lane=trackEnds(piece), Lc=trackLength(centre), Ll=trackLength(piece);
+    // Where along the centre a position on the step lies, from the start of its trimmed track.
+    const at=u=>Math.max(0,Math.min(Lc,(u-i)*edge.length-first));
+    let mine=segs.filter(s=>s.i===i).map(s=>({...s,a:at(s.u0),b:at(s.u1)}));
+    if(mine.length>1) mine=mine.filter(s=>s.b-s.a>1e-6).concat(mine.every(s=>s.b-s.a<=1e-6)?[mine[0]]:[]);
+    const kind=mine[0].kind;
+    if(!prev) open(kind,lane.p0);
     else {
       const k=bend(prev,{p:c.p0,t:c.t0,o:dir*offset},prev.end,lane.p0);
-      if(of(i)===of(i-1)) {
-        p.d+=k.d;p.points.push(...k.points);
-        if(dash && of(i)===1) dashed+=dashPolyline([prev.end,...k.points],dash);
+      if(kind===run.kind) {
+        run.d+=k.d;run.points.push(...k.points);
+        if(dash) dashed[kind]+=dashPolyline([prev.end,...k.points],dash);
       } else {
-        const pts=[prev.end,...k.points], m=Math.floor(pts.length/2), q=part[of(i-1)];
-        q.d+=line(pts.slice(1,m+1));q.points.push(...pts.slice(1,m+1));
-        p.d="M"+xy(pts[m])+line(pts.slice(m+1));p.points.push(...pts.slice(m));
-        if(dash && of(i-1)===1) dashed+=dashPolyline(pts.slice(0,m+1),dash,false,true);
-        if(dash && of(i)===1) dashed+=dashPolyline(pts.slice(m),dash,true,false);
+        const pts=[prev.end,...k.points], m=Math.floor(pts.length/2);
+        run.d+=line(pts.slice(1,m+1));run.points.push(...pts.slice(1,m+1));
+        if(dash) dashed[run.kind]+=dashPolyline(pts.slice(0,m+1),dash,false,true);
+        open(kind,pts[m]);run.d+=line(pts.slice(m+1));run.points.push(...pts.slice(m+1));
+        if(dash) dashed[kind]+=dashPolyline(pts.slice(m),dash,true,false);
       }
     }
-    dashed+=along;
-    p.d+=trackPath(piece);p.points.push(...sampleTrack(piece,10));
+    for(const s of mine) {
+      const sub=mine.length>1 ? trimTrack(piece,laneDistance(centre,piece,s.a),Ll-laneDistance(centre,piece,s.b)) : piece;
+      if(s.kind!==run.kind) open(s.kind,trackEnds(sub).p0);
+      run.d+=trackPath(sub);run.points.push(...sampleTrack(sub,10));
+      if(dash) {
+        // Dashes are fixed to the edge's lane, so the piece is found along it in the edge's direction.
+        const laneE=offsetTrack(edge.track,offset);
+        const [lo,hi]=dir>0?[first+s.a,first+s.b]:[edge.length-first-s.b,edge.length-first-s.a];
+        const starts=s.k===0 || segs[s.k-1].kind!==s.kind, stops=s.k===segs.length-1 || segs[s.k+1].kind!==s.kind;
+        dashed[s.kind]+=dashTrack(laneE,dash,laneDistance(edge.track,laneE,lo),laneDistance(edge.track,laneE,hi),
+          dir>0?starts:stops,dir>0?stops:starts,dir<0);
+      }
+    }
     prev={p:c.p1,t:c.t1,o:dir*offset,end:lane.p1};
   });
-  const [before,{d,points},after]=part;
-  return {d,points,arrows:arrowsAlong(points),dashed,before,after};
+  // Each kind's runs, which a pale stretch can split, as separate polylines (`runs`) and joined.
+  const part=kind=>{
+    const parts=runs.filter(r=>r.kind===kind);
+    return {d:parts.map(r=>r.d).join(""),points:parts.flatMap(r=>r.points),runs:parts.map(r=>r.points),dashed:dashed[kind]};
+  };
+  const dark=part("dark"), paleRuns=part("pale");
+  // Direction arrows run along the whole city section, pale stretches too, in travel order.
+  const arrows=runs.filter(r=>r.kind==="dark"||r.kind==="pale").flatMap(r=>arrowsAlong(r.points));
+  return {d:dark.d,points:dark.points,runs:dark.runs,arrows,dashed:dark.dashed,
+    before:part("before"),after:part("after"),pale:paleRuns};
 }
 // Where a view of one drawing of the network lies in another drawing of it. `from` and `to`
 // hold the same landmarks, as flat x,y lists, drawn each way. The view is its centre (x,y) in

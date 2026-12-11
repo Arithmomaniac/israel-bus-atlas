@@ -1,8 +1,8 @@
 """The cities the atlas covers, and where each one's files live.
 
 A route-direction is local to a city if it makes at least ``REAL_STOPS`` stops there at which
-riders may both board and alight, whatever its number, not counting stops on the city's
-``highways``. One that also leaves the city is drawn
+riders may both board and alight, whatever its number, not counting stops at the city's edge
+(see ``corridors.edge_stops``). One that also leaves the city is drawn
 only from its first to its last stop in the city, and the map says where it goes. A direction
 with at most ``LIMITED_TRIPS`` trips on the service date is limited service, drawn dashed.
 """
@@ -28,11 +28,10 @@ class City:
     """Place labels containing any of these names are shown at overview zoom."""
     extent: tuple = ()
     """What ``areas`` and ``stops`` add to the city, in Hebrew and English, for the page's rules."""
-    highways: tuple = ()
-    """Roads through the city, as GTFS gives a stop's street, whose stops do not count towards a
-    route's stops in the city: a route calling only at its junctions passes the city by."""
-    passing: tuple = ()
-    """``highways`` in Hebrew and English, for the page's rules."""
+    edge: float = 50.
+    """A stop on a numbered road, or with no street, within this many metres of the city's limits
+    or outside them, is a highway junction at the city's edge: it does not count towards a route's
+    stops in the city, so a route calling only at such junctions passes the city by."""
     boundary: int = 0
     """The OpenStreetMap relation of the city's municipal boundary, for finding a rider on the map."""
 
@@ -87,9 +86,7 @@ CITIES = {city.slug: city for city in (
          extent=("כולל אזור התעשייה הר טוב ותחנת אזור התעשייה נשר.",
                  "Including the Har Tuv industrial area and the Nesher industrial-zone stop.")),
     City("harish", "חריש", "Harish", boundary=1398023),
-    # Intercity routes call at the Highway 85 junctions without serving the town.
-    City("karmiel", "כרמיאל", "Karmiel", highways=("85",), boundary=1387990,
-         passing=("לא נספרות תחנות בכביש 85.", "Stops on Highway 85 do not count.")),
+    City("karmiel", "כרמיאל", "Karmiel", boundary=1387990),
 )}
 DEFAULT = CITIES["beit-shemesh"]
 
