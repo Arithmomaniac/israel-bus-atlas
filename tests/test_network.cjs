@@ -186,6 +186,24 @@ test("a route's two directions on one lane dash in step, and each line's dashes 
   }
 });
 
+test("a pale stretch within a step is cut out of the line and drawn on its own, dashed like it", () => {
+  const dash = [22, 14];
+  const trip = drawTrip(graph, steps, 0, dash, [0, 2], [[.5, 1.5]]);
+  const xs = trip.points.map(p => p[0]), ys = trip.points.map(p => p[1]);
+  // In full along the first half of the first edge and the second half of the second.
+  assert.ok(Math.max(...xs.filter((_, i) => ys[i] < 1)) <= 151);
+  assert.ok(Math.min(...ys.filter((_, i) => xs[i] > 299)) >= 149);
+  assert.ok(trip.pale.points.some(([x, y]) => x > 290 && y < 10));
+  assert.ok(Math.abs(trip.pale.points[0][0]-150) < 1 && Math.abs(trip.pale.points.at(-1)[1]-150) < 1);
+  assert.equal(trip.d.split("M").filter(Boolean).length, 2);
+  const dashes = trip.dashed.split("M").filter(Boolean).map(s => s.match(/-?[\d.]+,-?[\d.]+/g).map(p => p.split(",").map(Number)));
+  for (const piece of dashes) for (const [x, y] of piece) assert.ok(x < 151 || y > 149, `${x},${y}`);
+  const paleDashes = trip.pale.dashed.split("M").filter(Boolean).map(s => s.match(/-?[\d.]+,-?[\d.]+/g).map(p => p.split(",").map(Number)));
+  assert.ok(paleDashes.length > 3);
+  for (const piece of paleDashes) for (const [x, y] of piece) assert.ok(x > 149 && y < 151, `${x},${y}`);
+  assert.deepEqual(drawTrip(graph, steps, 0, dash).d, drawTrip(graph, steps, 0, dash, [0, 2], []).d);
+});
+
 // Landmarks on a 10-unit grid, drawn one way (`from`) and another (`to`), seen through a view whose
 // window covers about 280 x 210 units.
 const view = {x: 3, y: -4, s: 2, w: 800, h: 600};

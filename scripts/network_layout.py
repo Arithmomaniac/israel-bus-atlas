@@ -679,11 +679,15 @@ def build_layout(edges, trips, bounds, stops, stop_edges, pegs=None, ends=None, 
     straight, nyc, reductions = calibrate(reduction, positions, (len(enlargements), len(strengths)))
     presets = {"geography": {"straight": 0., "enlarge": 0., "grid": False, "reduction": reductions[0][0]},
                "nyc": {"straight": straight, "enlarge": 1., "grid": False, "reduction": nyc}}
-    layout = dict(vertices=_quarters(net.raw, "<u2"), edges=[[ids.tolist(), groups]
+    # Vertices fit in 16 bits up to 16 km across; a wider map, as with routes passing through, takes 32.
+    wide = bool(len(net.raw)) and float(np.max(net.raw)) * 4 > np.iinfo("<u2").max
+    layout = dict(vertices=_quarters(net.raw, "<i4" if wide else "<u2"), edges=[[ids.tolist(), groups]
                                                              for ids, groups in zip(net.edges, net.groups)],
                   levels=levels, segmentLength=FIELD_STEP, strengths=list(strengths),
                   enlargements=list(enlargements), sample=sample, reductions=reductions,
                   presets=presets)
+    if wide:
+        layout["wideVertices"] = True
     if grid:
         variants = {"levels": [], "reductions": [], "octilinear": [], "failed": []}
         for (solution, warp), plain in zip(bases, report[:len(bases)]):

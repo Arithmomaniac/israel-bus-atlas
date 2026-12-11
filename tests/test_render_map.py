@@ -17,6 +17,7 @@ from scripts.render_map import (
     mesh_point,
     osm_names,
     outward,
+    pale_steps,
     road_name,
     stop_lines,
     street_runs,
@@ -33,6 +34,65 @@ class StopLineTests(unittest.TestCase):
                       ("3", "a"): {"stops": ["big", "mid"], "start": "big", "end": "mid", "from": {}, "to": {}}}
         walks = {("1", "a"): [(0, 1), (1, 1)], ("2", "a"): [(2, 1), (1, -1), (3, 1)], ("3", "a"): [(1, 1), (2, -1)]}
         self.assertEqual(stop_lines(directions, walks, ["big", "mid", "x"]), [{1}, {1, 2, 3}, {0}])
+
+
+class PaleStepTests(unittest.TestCase):
+    def test_an_express_is_pale_where_it_passes_the_stops_of_the_local_on_its_road(self):
+        # Two edges east along one street, 1 km each; the local calls every 200 m, the express only at
+        # 0, 200 m, 1 km and 2 km. The local running west passes the same points the other way.
+        edges = [[(0, 0), (1000, 0)], [(1000, 0), (2000, 0)]]
+        stops = {f"s{k}": (200.*k, 0.) for k in range(11)}
+        stops.update({f"w{k}": (200.*k, 0.) for k in range(11)})
+        directions = {("1", "east"): {"stops": [f"s{k}" for k in range(11)]},
+                      ("2", "west"): {"stops": [f"w{k}" for k in reversed(range(11))]},
+                      ("9", "express"): {"stops": ["s0", "s1", "s5", "s10"], "from": {}}}
+        walks = {("1", "east"): [(0, 1), (1, 1)], ("2", "west"): [(1, -1), (0, -1)], ("9", "express"): [(0, 1), (1, 1)]}
+        serving = {key: {"strict": [True]*len(d["stops"]), "all": [True]*len(d["stops"])}
+                   for key, d in directions.items()}
+        serving["9", "express"]["strict"][0] = False
+        pale = pale_steps(edges, walks, directions, serving, stops, list(directions))
+        # It passes three stops of the local running its way, then four; its first stop serves the
+        # city only under "all".
+        self.assertEqual(pale["9", "express"], {"strict": [[0., 2.]], "all": [[.2, 2.]]})
+        self.assertEqual(pale["1", "east"], {"strict": [], "all": []})
+
+    def test_only_stops_other_routes_serve_count_as_passed(self):
+        edges = [[(0, 0), (1000, 0)], [(1000, 0), (2000, 0)]]
+        stops = {f"s{k}": (200.*k, 0.) for k in range(11)}
+        directions = {("1", "east"): {"stops": [f"s{k}" for k in range(11)]},
+                      ("9", "express"): {"stops": ["s0", "s1", "s5", "s10"]}}
+        walks = {key: [(0, 1), (1, 1)] for key in directions}
+        # Route 1 only drops off at s2-s4 under the strict rule, so passing them is not express there.
+        local = [k not in (2, 3, 4) for k in range(11)]
+        serving = {("1", "east"): {"strict": local, "all": [True]*11},
+                   ("9", "express"): {"strict": [True]*4, "all": [True]*4}}
+        pale = pale_steps(edges, walks, directions, serving, stops, [("1", "east")])
+        self.assertEqual(pale["9", "express"], {"strict": [[1., 2.]], "all": [[.2, 2.]]})
+
+    def test_a_stop_two_routes_serve_counts_once_when_passed_once(self):
+        edges = [[(0, 0), (1000, 0)]]
+        # Routes 1 and 2 both serve s1 and s2, which 9 passes once each between its own stops.
+        stops = {"a": (0., 0.), "b": (1000., 0.), "s1": (380., 5.), "s2": (620., 5.)}
+        directions = {("1", "x"): {"stops": ["a", "s1", "s2", "b"]}, ("2", "x"): {"stops": ["a", "s1", "s2", "b"]},
+                      ("9", "x"): {"stops": ["a", "b"]}}
+        walks = {key: [(0, 1)] for key in directions}
+        serving = {key: {"strict": [True]*len(d["stops"]), "all": [True]*len(d["stops"])} for key, d in directions.items()}
+        pale = pale_steps(edges, walks, directions, serving, stops, [("1", "x"), ("2", "x")])
+        self.assertEqual(pale["9", "x"], {"strict": [], "all": []})
+
+    def test_a_stop_served_on_one_lap_is_passed_on_another(self):
+        # Out along a street calling at every stop, back along it in the same direction on a second
+        # lap without stopping: the local serves the street both times.
+        lap = [(0, 0), (1000, 0)]
+        edges = [lap, [(1000, 0), (1000, 300)], [(1000, 300), (0, 300)], [(0, 300), (0, 0)]]
+        stops = {f"s{k}": (250.*k, 0.) for k in range(5)}
+        stops["end"] = (1000., 0.)
+        directions = {("1", "local"): {"stops": [f"s{k}" for k in range(5)]},
+                      ("9", "loop"): {"stops": ["s0", "s1", "s2", "s3", "end"]}}
+        walks = {("1", "local"): [(0, 1)], ("9", "loop"): [(0, 1), (1, 1), (2, 1), (3, 1), (0, 1)]}
+        serving = {key: {"strict": [True]*len(d["stops"]), "all": [True]*len(d["stops"])} for key, d in directions.items()}
+        pale = pale_steps(edges, walks, directions, serving, stops, [("1", "local")])
+        self.assertTrue(pale["9", "loop"]["strict"] and pale["9", "loop"]["strict"][0][0] >= .75)
 
 
 class RoadOutTests(unittest.TestCase):

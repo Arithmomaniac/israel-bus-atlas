@@ -378,7 +378,7 @@ class LayoutBrowserTests(unittest.TestCase):
         page.add_init_script("""Object.defineProperty(navigator, 'geolocation', {
             configurable: true,
             value: {getCurrentPosition(resolve) {
-                resolve({coords: {longitude: 34.965, latitude: 31.7, accuracy: 5}, timestamp: Date.now()});
+                resolve({coords: {longitude: 34.965, latitude: 31.701, accuracy: 5}, timestamp: Date.now()});
             }}
         });""")
         page.goto(f"{ATLAS}?city=beit-shemesh&style=chicago")
@@ -645,23 +645,78 @@ class LayoutBrowserTests(unittest.TestCase):
                     and scale["y"] < tools["y"] + tools["height"] and tools["y"] < scale["y"] + scale["height"]
                 )
 
-    def test_destination_fit_uses_the_closed_sheet_viewport(self):
+    def test_a_destination_from_the_search_fits_the_closed_sheet_viewport(self):
         page = self.page
         page.set_viewport_size({"width": 390, "height": 844})
         page.goto(f"{ATLAS}?city=harish")
-        initial_scale = page.locator("#world").evaluate(
-            "world => Number(world.getAttribute('transform').match(/scale\\(([^)]+)\\)/)[1])"
-        )
+        scale = "world => Number(world.getAttribute('transform').match(/scale\\(([^)]+)\\)/)[1])"
+        initial_scale = page.locator("#world").evaluate(scale)
         page.locator("#browse").click()
         expect(page.locator("#guide")).to_have_attribute("data-sheet", "half")
-        page.locator("#connections summary").click()
-        page.locator("#cities button").first.click()
+        page.locator("#lookup").fill("Hadera")
+        page.locator("#matches button").first.click()
         expect(page.locator("#guide")).to_be_hidden()
-        after_scale = page.locator("#world").evaluate(
-            "world => Number(world.getAttribute('transform').match(/scale\\(([^)]+)\\)/)[1])"
-        )
-        self.assertAlmostEqual(after_scale, initial_scale, places=4)
+        self.assertIn("destination=", page.url)
+        self.assertAlmostEqual(page.locator("#world").evaluate(scale), initial_scale, places=4)
 
+    def test_unticking_a_route_hides_it_and_choosing_it_shows_it_again(self):
+        page = self.page
+        line = page.locator('#overview path[data-route="1"]').first
+        box = page.locator('#palette .route-item:has([aria-label^="Route 1:"]) input')
+        page.goto(f"{ATLAS}?city=karmiel&style=nyc&route=1")
+        box.uncheck()
+        expect(line).to_be_hidden()
+        query = "Object.fromEntries(['route','exclude'].map(k=>[k,new URLSearchParams(location.search).getAll(k)]))"
+        self.assertEqual(page.evaluate(query), {"route": [], "exclude": ["1"]})
+        page.reload()
+        expect(line).to_be_hidden()
+        page.locator('#palette .route-entry[aria-label^="Route 1:"]').click()
+        expect(line).to_be_visible()
+        expect(box).to_be_checked()
+        self.assertEqual(page.evaluate(query), {"route": ["1"], "exclude": []})
+
+    def test_a_list_checkbox_turns_its_routes_on_or_off_together(self):
+        page = self.page
+        shown = """() => [...new Set([...document.querySelectorAll('#overview path[data-route]')]
+            .filter(p => getComputedStyle(p).display !== 'none').map(p => p.dataset.route))].sort()"""
+        page.goto(f"{ATLAS}?city=karmiel")
+        everything = page.evaluate(shown)
+        page.locator("#palette .all-routes input").uncheck()
+        self.assertEqual(page.evaluate(shown), [])
+        page.locator('#palette .route-item:has([aria-label^="Route 65:"]) input').check()
+        self.assertTrue(page.evaluate("document.querySelector('#palette .all-routes input').indeterminate"))
+        page.locator('#palette .route-item:has([aria-label^="Route 1:"]) input').click(modifiers=["Alt"])
+        self.assertEqual(page.evaluate(shown), ["1"])
+        page.locator("#reset-visibility").click()
+        self.assertEqual(page.evaluate(shown), everything)
+
+    def test_counting_every_stop_draws_more_of_a_line_in_full(self):
+        page = self.page
+        pale = "() => document.querySelector('#detail path[data-pale][data-route=\"65\"]').getAttribute('d').length"
+        page.goto(f"{ATLAS}?city=karmiel&route=65")
+        page.wait_for_function(f"({pale})() > 0")
+        page.locator("#tab-appearance").click()
+        page.locator("input[name=stop-rule][value=all]").check()
+        self.assertEqual(page.evaluate(pale), 0)
+        self.assertIn("stops=all", page.url)
+
+
+    def test_ticking_a_route_with_few_stops_shows_it_without_choosing_it(self):
+        page = self.page
+        sparse = page.locator('#overview path[data-route="634"]').first
+        box = page.locator('#sparse-palette .route-item:has([aria-label^="Route 634"]) input')
+        page.goto(f"{ATLAS}?city=harish")
+        expect(sparse).to_be_hidden()
+        page.locator("#sparse-routes summary").click()
+        box.check()
+        expect(sparse).to_be_visible()
+        self.assertFalse(page.evaluate("document.querySelector('#overview path[data-route=\"60\"]').classList.contains('muted')"))
+        page.locator('#palette .route-entry[aria-label^="Route 60:"]').click()
+        expect(sparse).to_be_visible()
+        query = "Object.fromEntries(['route','add'].map(k=>[k,new URLSearchParams(location.search).getAll(k)]))"
+        self.assertEqual(page.evaluate(query), {"route": ["60"], "add": ["634"]})
+        page.locator("#reset-visibility").click()
+        expect(sparse).to_be_hidden()
 
 if __name__ == "__main__":
     unittest.main()

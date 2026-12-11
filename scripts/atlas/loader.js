@@ -10,7 +10,7 @@
   $("style").append(Object.assign(new Option("מותאם · Custom","custom"),{hidden:true}));
   $("city").onchange=()=>{
     const now=new URLSearchParams(location.search), q=new URLSearchParams({city:$("city").value});
-    for(const key of ["style","s","e","grid"]) if(now.has(key)) q.set(key,now.get(key));
+    for(const key of ["style","s","e","grid","stops"]) if(now.has(key)) q.set(key,now.get(key));
     location.search="?"+q;
   };
   document.title=`${city.he} · ${city.en} bus atlas`;

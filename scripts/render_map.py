@@ -23,7 +23,8 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
 from scripts.cities import CITIES, DEFAULT, DEFAULT_PRESET, LIMITED_TRIPS, PRESETS, REAL_STOPS, city_argument
-from scripts.corridors import city_section_with_offsets, classify_routes, load_approved_families, section_stops
+from scripts.corridors import (SKIPPED_STOPS, city_section_with_offsets, classify_routes, load_approved_families, pale_spans,
+                               section_stops, serving_stops)
 from scripts.map_layout import join_ends, line_graph
 from scripts.network_layout import Network, build_layout
 from scripts.road_spines import RoadSpines
@@ -47,6 +48,12 @@ PEG_STEP, PEG_SNAP, PLACE_LINKS, PLACE_REACH = 16., 15., 4, 600.
 # second. A landmark is shown within this distance of a bus line.
 TERMINUS_REACH, TERMINUS_MERGE, LANDMARK_REACH = 600., 400., 120.
 PLACES = Path("config/places.csv")
+# Routes making too few stops in the city to serve it, drawn only when asked for, share one grey
+# line. One whose stops in its city section are ever farther than this from a stop of a route
+# serving the city leaves the city and comes back, as on a round trip to another town, and is left out.
+SPARSE_COLOR = "#808183"
+PASSING_REACH = 3000.
+ITM_PROJECT = Transformer.from_crs(4326, 2039, always_xy=True).transform
 # A line's street, for its tooltip, is the named or numbered road within this distance of it and
 # running within this angle of it; a different street for at most this many line segments between
 # stretches of one street is that street's junction.
@@ -364,6 +371,90 @@ def mesh_point(geo, lon, lat):
     return (1-v)*((1-u)*mesh[j, i] + u*mesh[j, i+1]) + v*((1-u)*mesh[j+1, i] + u*mesh[j+1, i+1])
 
 
+def walk_line(edges, walk):
+    """A walk of line-graph edges (each its vertices) as one line, with each step's length."""
+    pieces = [np.asarray(edges[e], dtype=float)[::d] for e, d in walk]
+    lengths = np.array([np.hypot(*np.diff(p, axis=0).T).sum() for p in pieces])
+    return LineString(np.vstack([pieces[0], *(p[1:] for p in pieces[1:])])), lengths
+
+
+def walk_step(start, lengths, x):
+    """Distance ``x`` along a walk whose steps begin at ``start`` and are ``lengths`` long, as a
+    position on the walk: step i runs from i to i+1."""
+    i = int(np.clip(np.searchsorted(start, x, side="right")-1, 0, len(lengths)-1))
+    return round(float(i + min(1., (x-start[i])/lengths[i]) if lengths[i] else i), 4)
+
+
+def pale_steps(edges, walks, directions, serving, where, sources, reach=20., aligned=.7):
+    """Each direction's pale stretches (``corridors.pale_spans``) under each stop rule, as ``[from,
+    to]`` positions along its walk of line-graph edges, where step i's edge runs from i to i+1.
+    ``serving`` flags its stops under each rule and ``where`` maps a stop to its point. A stop of a
+    direction in ``sources`` is passed by another route running within ``reach`` of it the way that
+    direction runs there."""
+    lines = {key: walk_line(edges, walks[key]) for key in directions}
+
+    def passes(line, p):
+        """Where along ``line`` each of its segments comes nearest ``p``, how near, and its heading."""
+        P = np.asarray(line.coords)
+        a, d = P[:-1], np.diff(P, axis=0)
+        length = np.hypot(*d.T)
+        t = np.clip(np.sum((np.asarray(p)-a)*d, axis=1)/np.maximum(length**2, 1e-12), 0, 1)
+        gap = np.hypot(*(a+t[:, None]*d-np.asarray(p)).T)
+        start = np.concatenate([[0.], np.cumsum(length)[:-1]])
+        return start+t*length, gap, d/np.maximum(length, 1e-12)[:, None]
+
+    def along(line, points):
+        # Each stop is found after the one before it, at the first pass of the line near it, so
+        # a line that passes a stop twice, out and back along one street, keeps its stops in order.
+        out, at = [], 0.
+        for p in points:
+            pos, gap, _ = passes(line, p)
+            ahead = pos >= at-1e-6
+            if ahead.any():
+                at = float(pos[ahead & (gap <= gap[ahead].min()+25.)].min())
+            out.append(at)
+        return np.array(out)
+
+    positions = {key: along(lines[key][0], [where[s] for s in d["stops"]]) for key, d in directions.items()}
+    # A city section starts and ends at its first and last stops, or its trip's termini.
+    for key in directions:
+        positions[key][0], positions[key][-1] = 0., max(positions[key][-1], lines[key][0].length)
+    # Each call of a source direction where, under a stop rule, it serves riders.
+    calls = []
+    for key in sources:
+        line = lines[key][0]
+        for k, (s, at) in enumerate(zip(directions[key]["stops"], positions[key])):
+            pos, _, heading = passes(line, where[s])
+            calls.append((s, where[s], heading[np.argmin(np.abs(pos-at))], key[0],
+                          {rule: flags[k] for rule, flags in serving[key].items()}))
+    result = {}
+    for key in directions:
+        line, lengths = lines[key]
+        # Every distance along this direction where another route serving a stop passes it, its
+        # way, by rule and stop, from all the routes serving it; within 50 m they are one passage.
+        # A stop it calls at on one lap still counts where it passes it on another.
+        at = {rule: defaultdict(list) for rule in serving[key]}
+        for s, point, h, number, ok in calls:
+            if number == key[0]:
+                continue
+            pos, gap, heading = passes(line, point)
+            near = pos[(gap <= reach) & (heading @ h >= aligned)]
+            for rule in at:
+                if ok[rule] and len(near):
+                    at[rule][s].extend(near.tolist())
+
+        def passages(found):
+            found = np.sort(found)
+            return found[np.r_[True, np.diff(found) > 50.]].tolist()
+        passed = {rule: [x for found in stops.values() for x in passages(found)] for rule, stops in at.items()}
+        start = np.concatenate([[0.], np.cumsum(lengths)])
+
+        result[key] = {rule: [[walk_step(start, lengths, a), walk_step(start, lengths, b)] for a, b in
+                              pale_spans(positions[key], flags, passed[rule], line.length)]
+                       for rule, flags in serving[key].items()}
+    return result
+
+
 def element(parent, tag, **attributes):
     return ET.SubElement(parent, tag, {k.replace("_", "-"): str(v) for k, v in attributes.items()})
 
@@ -374,27 +465,47 @@ def path_data(coords, tolerance):
 
 
 def build(processed, osm, families, site, city=DEFAULT):
-    """Write the map of ``city`` and its grid layouts to ``site/maps/`` and the page for every map, ``site/index.html``."""
+    """Write the map of ``city`` and its grid layouts to ``site/maps/`` and the page for every map, ``site/index.html``.
+    The map lays out the routes serving the city with those making too few stops in it ("sparse"),
+    which the page hides until asked; a route that is sparse both ways is in one grey family."""
     def table(name):
         return pd.read_csv(processed / name, dtype=str, keep_default_na=False)
 
     sequence = table("route_stops.csv").sort_values("stop_sequence", key=pd.to_numeric)
-    classified = classify_routes(table("route_directions.csv"), sequence, city)
+    features = json.loads((processed / "route_shapes.geojson").read_text(encoding="utf-8"))["features"]
+    shapes = {(f["properties"]["route_id"], f["properties"]["direction_id"]): f["geometry"]["coordinates"]
+              for f in features}
+    classified = classify_routes(table("route_directions.csv"), sequence, city, shapes)
     dates = classified["service_date"].unique()
     if len(dates) != 1:
         raise ValueError("Expected one service date in route_directions.csv")
     service_date = dates[0]
-    local = classified[classified["kind"] == "urban"]
-    family_rows = load_approved_families(families, local)
+    urban = classified[classified["kind"] == "urban"]
+    family_rows = load_approved_families(families, urban)
+    # A sparse route is drawn from its first to its last stop in the city: it needs two.
+    sparse = classified[(classified["kind"] == "sparse") & (classified["section_last"] > classified["section_first"])]
+    # Not one that leaves the city and comes back, such as a round trip to another town.
+    trip_stops = {trip: group for trip, group in sequence.groupby("trip_id")}
+
+    def stop_points(rows):
+        return np.column_stack(ITM_PROJECT(pd.to_numeric(rows["stop_lon"]).to_numpy(),
+                                           pd.to_numeric(rows["stop_lat"]).to_numpy()))
+    served = cKDTree(np.vstack([stop_points(section_stops(trip_stops[r.rep_trip], r))
+                                for r in urban.itertuples(index=False)]))
+    near = [served.query(stop_points(section_stops(trip_stops[r.rep_trip], r)))[0].max() <= PASSING_REACH
+            for r in sparse.itertuples(index=False)]
+    sparse = sparse[np.array(near, dtype=bool)]
+    local = pd.concat([urban, sparse])
+    extra = sorted(set(sparse["short_name"]) - set(urban["short_name"]), key=number_key)
+    if extra:
+        family_rows = [*family_rows, {"color": SPARSE_COLOR, "routes": " ".join(extra),
+                                      "status": family_rows[0]["status"], "sparse": True}]
     colors = [row["color"] for row in family_rows]
     if not all(re.fullmatch(r"#[a-fA-F0-9]{6}", c) for c in colors):
         raise ValueError("Family colors must be six-digit hex colors")
     family = {r: i for i, row in enumerate(family_rows) for r in row["routes"].split()}
     numbers = sorted(family, key=number_key)
-    trips = {trip: group for trip, group in sequence.groupby("trip_id")}
-    features = json.loads((processed / "route_shapes.geojson").read_text(encoding="utf-8"))["features"]
-    shapes = {(f["properties"]["route_id"], f["properties"]["direction_id"]): f["geometry"]["coordinates"]
-              for f in features}
+    trips = trip_stops
     project = Transformer.from_crs(4326, ITM, always_xy=True).transform
     stop_table = table("stops.csv")
     city_en = dict(zip(stop_table["city"], stop_table["city_en"]))
@@ -405,6 +516,7 @@ def build(processed, osm, families, site, city=DEFAULT):
         return np.column_stack((east, -np.asarray(north)))
 
     paths = {}
+    serving = {}
     directions = {}
     beyond = {}
     terminals = set()
@@ -424,6 +536,10 @@ def build(processed, osm, families, site, city=DEFAULT):
         else:
             paths[key] = xy(shape).round(2)
         stop_ids = list(section_stops(trips[row.rep_trip], row)["stop_id"])
+        rules = serving_stops(trips[row.rep_trip], city)
+        within = pd.to_numeric(trips[row.rep_trip]["stop_sequence"]).between(
+            int(row.section_first), int(row.section_last)).to_numpy()
+        serving[key] = {rule: flags[within].tolist() for rule, flags in rules.items()}
         local_ids.update(stop_ids)
         for stop_id in stop_ids:
             local_routes[stop_id].add(row.short_name)
@@ -671,8 +787,12 @@ def build(processed, osm, families, site, city=DEFAULT):
           + ", ".join(f"{r['background']:.0f} m {where}" for where, r in fits)
           + f" ({max(r['background'] for r in report):.0f} m in the worst layout); "
           f"{report[0]['pegged']} street and label points on them.")
+    sources = [key for key in directions if key[1] in set(urban["rep_trip"])]
+    pale = pale_steps([verts for verts, _ in edges], walks, directions, serving, stop_point, sources)
     for key, direction in directions.items():
         direction["path"] = [(e+1)*d for e, d in walks[key]]
+        if any(pale[key].values()):
+            direction["pale"] = {rule: spans for rule, spans in pale[key].items() if spans}
         direction["beyond"] = {end: [(e+1)*d for e, d in (backwards(walks[(*key, end)]) if end == "from" else
                                                           walks[(*key, end)])]
                                for end in ("from", "to") if (*key, end) in walks}
@@ -709,11 +829,13 @@ def build(processed, osm, families, site, city=DEFAULT):
                 lines={n: [v for (r, _), v in directions.items() if r == n] for n in numbers},
                 stops=manifest, labels=labels, layout=layout, pegPaths=peg_paths,
                 streets=dict(names=street_names, edges=street_edges),
-                rules=dict(stops=REAL_STOPS, limited=LIMITED_TRIPS, extent=list(city.extent), passing=list(city.passing),
+                rules=dict(stops=REAL_STOPS, limited=LIMITED_TRIPS, skipped=SKIPPED_STOPS, extent=list(city.extent), edge=city.edge,
                            city=dict(he=city.he, en=city.en),
                            approved=all(row["status"].startswith("user-approved") for row in family_rows)),
                 destinations={place: dict(en=city_en.get(place, ""), routes=sorted(routes, key=number_key))
-                              for place, routes in sorted(destinations.items())})
+                              for place, routes in sorted(destinations.items())},
+                sparse={"routes": [n for row in family_rows if row.get("sparse") for n in row["routes"].split()],
+                        "trips": sorted(sparse["rep_trip"])})
     boundary = json.loads(city.boundary_file.read_text(encoding="utf-8")) if city.boundary_file.exists() else None
     data["geo"] = georeference(origin, (width, height), boundary and boundary["geometry"])
     if boundary:
@@ -730,7 +852,8 @@ def build(processed, osm, families, site, city=DEFAULT):
         (Path(site)/city.grid_file).write_text(
             "window.atlasGrid=" + json.dumps(grid, separators=(",", ":")) + ";\n", encoding="utf-8")
     write_page(site)
-    print(f"{target}: {len(numbers)} local routes, {len(paths)} directions, {len(manifest)} stops, "
+    print(f"{target}: {len(set(urban['short_name']))} routes serving the city and {len(extra)} sparse, "
+          f"{len(paths)} directions ({len(sparse)} sparse), {len(manifest)} stops, "
           f"{len(destinations)} destinations beyond the city; service date {service_date}.")
 
 

@@ -89,7 +89,7 @@ h2 small,.heading small {font-size:14px; margin-left:5px}
 .hint,.note,.keyrow {color:var(--cp-text-muted); font-size:12px}
 .pane h2:not(:first-child) {margin-top:20px}
 #palette {display:grid; gap:7px; margin:12px 0}
-.family-row {display:grid; gap:1px; padding:1px 0 1px 5px; border-left:3px solid var(--line)}
+.route-list {display:grid; gap:1px}
 .route-entry {display:flex; align-items:center; gap:8px; width:100%; padding:2px 4px; border:0; border-radius:6px; background:none; text-align:start}
 .route-entry:hover,.route-entry[aria-pressed=true] {background:var(--cp-accent-soft)}
 .route-entry[aria-pressed=true] .bullet {outline:2px solid var(--cp-text); outline-offset:1px}
@@ -97,6 +97,21 @@ h2 small,.heading small {font-size:14px; margin-left:5px}
 .route-entry .ends {display:grid; min-width:0; line-height:1.2; font-size:12.5px; font-weight:600}
 .route-entry .ends > * {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .route-entry .ends small {font-size:10.5px}
+.route-item {display:flex; align-items:center; gap:2px}
+.all-routes {display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700}
+.all-routes {margin:2px 0 6px}
+.all-routes input {width:auto; margin:0 2px; accent-color:var(--cp-accent)}
+.only-route {display:block; margin:4px 0; font-size:12px}
+.route-item input {flex:none; width:auto; margin:0 2px; accent-color:var(--cp-accent)}
+.route-item.off .route-entry {opacity:.45}
+#sparse-routes {margin-top:10px}
+#sparse-routes summary {font-weight:700}
+#sparse-routes[hidden] {display:none}
+button.link {border:0; padding:0; background:none; color:var(--cp-link); text-decoration:underline}
+#stop-rules {border:0; padding:0; margin:6px 0; font-size:12px}
+#stop-rules legend {font-weight:700; padding:0}
+#stop-rules label {display:flex; align-items:center; gap:6px; margin:4px 0; font-size:12px}
+#stop-rules input {width:auto; accent-color:var(--cp-accent)}
 .bullet {border-radius:50%; min-width:28px; height:28px; padding:0 3px; line-height:26px; border:1px solid var(--cp-border); font-size:12px; font-weight:750; color:var(--ink); background:var(--line); display:inline-grid; place-items:center; direction:ltr}
 .bullet[aria-pressed=true],.bullet:hover {outline:2px solid var(--cp-text); outline-offset:1px}
 .bullet.limited {background:var(--cp-surface); color:var(--cp-text); border:2px dashed var(--line)}
@@ -107,8 +122,8 @@ h2 small,.heading small {font-size:14px; margin-left:5px}
 #rules small {display:block; margin-top:1px}
 .rule {height:1px; background:var(--cp-border); margin:16px 0}
 input,select {width:100%; border:1px solid var(--cp-border-strong); border-radius:8px; background:var(--cp-surface); padding:7px 8px}
-#matches button,#cities button,.stop-link {display:block; width:100%; text-align:start; margin-top:4px; padding:6px 8px}
-#matches small,#info small,#cities small {display:block}
+#matches button,.stop-link {display:block; width:100%; text-align:start; margin-top:4px; padding:6px 8px}
+#matches small,#info small {display:block}
 #info {padding:10px; margin-top:12px; border-left:3px solid var(--cp-accent); background:var(--cp-surface)}
 #info h3 {margin:0 0 5px; font-size:17px}
 #info p {font-size:13px; margin:6px 0}
@@ -169,6 +184,7 @@ summary {font-weight:650}
 .street-level #detail {display:block}
 #overview .muted,#detail .muted {opacity:.08; pointer-events:none}
 #atlas.hide-others .muted,#atlas.hide-others #stops .dim-stop {display:none}
+#overview .excluded,#detail .excluded,#stops .excluded {display:none}
 #stops g {cursor:pointer; fill:var(--cp-surface); stroke:var(--cp-text); stroke-width:2}
 #stops .terminal circle:first-child,.street-level #stops .junction circle:first-child {r:var(--key-r)}
 #stops .target {fill:transparent; stroke:none; r:var(--hit-r)}
@@ -268,7 +284,10 @@ footer a {color:inherit}
   #grid-pick {min-height:44px}
   #grid-pick input {min-width:24px; min-height:24px}
   .route-entry {min-height:44px}
-  #matches button,#cities button,.stop-link {min-height:44px}
+  .route-item input {width:22px; height:22px; margin:0 8px 0 4px}
+  .all-routes input {width:22px; height:22px; margin:0 8px 0 4px}
+  .all-routes {min-height:44px}
+  #matches button,.stop-link {min-height:44px}
   footer {font-size:9.5px; padding:2px 8px max(2px,env(safe-area-inset-bottom))}
 }
 @media(max-height:500px) and (orientation:landscape) {

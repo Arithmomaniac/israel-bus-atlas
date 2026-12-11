@@ -289,7 +289,46 @@ function startAtlas(D, options={}) {
       .map(v => v <= .04045 ? v/12.92 : ((v+.055)/1.055)**2.4);
     return .2126*r+.7152*g+.0722*b > .179 ? "var(--cp-ink-dark)" : "var(--cp-ink-light)";
   });
-  let selection = null, hover = null, frame = 0, stopLink = null, hideOthers = false;
+  let selection = null, hover = null, frame = 0, stopLink = null, hideOthers = false, labelsDirty = true;
+  // Which stops count as serving the city, for where a line is drawn in full (see corridors.py
+  // `serving_stops`): "strict", where riders may board and alight, or "all".
+  const startQuery=new URLSearchParams(location.search);
+  let stopRule = startQuery.get("stops")==="all" ? "all" : "strict";
+  // Routes the rider has ruled out, hidden whatever else is chosen; and whether choosing a route
+  // in the key or on the map rules it out rather than shows it.
+  // Which routes are on the map: each route's checkbox in the route key. Routes serving the city
+  // start on and routes with few stops in it off; `excluded` and `switchedOn` hold the routes the
+  // rider has turned off or on against that. Visibility is apart from the selection, which only
+  // brings the chosen routes forward: hiding a route takes it out of the selection, and choosing a
+  // hidden route shows it.
+  const excluded = new Set(startQuery.getAll("exclude").filter(n=>D.lines[n]));
+  // Directions making too few stops in the city to serve it (see corridors.py `classify_routes`),
+  // and the routes that are sparse both ways, listed apart in their own family and off at first. A
+  // sparse direction of a route serving the city is drawn while that route is chosen or hovered.
+  const sparseTrips=new Set(D.sparse?.trips||[]), sparseRoutes=new Set(D.sparse?.routes||[]);
+  const routeOf=new Map(Object.entries(D.lines).flatMap(([n,ls])=>ls.map(l=>[l.id,n])));
+  // A link from when these routes were a separate intercity map shows them all.
+  const ticked=q=>q.get("intercity")==="1" && !q.has("add") ? [...(D.sparse?.routes||[])] : q.getAll("add").filter(n=>D.lines[n]);
+  const switchedOn=new Set(ticked(startQuery));
+  const routeOn=n=>sparseRoutes.has(n) ? switchedOn.has(n) : !excluded.has(n);
+  // Hovering a route in the key previews it, but not one the rider has hidden. Fit ignores hover.
+  const lineHidden=(n,id,withHover=true)=>{
+    const previewed=withHover && hover===n;
+    if(sparseRoutes.has(n)) return !switchedOn.has(n) && !previewed;
+    if(excluded.has(n)) return true;
+    return sparseTrips.has(id) && !selection?.routes?.includes(n) && !previewed &&
+      !selection?.ids?.some(stop=>tripStops.get(id)?.has(stop));
+  };
+  // A sparse direction of a route serving the city is drawn while one of its stops is chosen.
+  const tripStops=new Map(Object.values(D.lines).flat().map(l=>[l.id,new Set(l.stops)]));
+  const routeHidden=n=>D.lines[n].every(l=>lineHidden(n,l.id));
+  const stopCalls=new Map();
+  for(const [n,ls] of Object.entries(D.lines)) for(const l of ls) for(const id of l.stops) {
+    if(!stopCalls.has(id)) stopCalls.set(id,[]); stopCalls.get(id).push([n,l.id]);
+  }
+  const stopHidden=(id,withHover=true)=>(stopCalls.get(id)||[]).every(([n,t])=>lineHidden(n,t,withHover));
+  // The routes an exit arrow names that are shown.
+  const exitShown=l=>[...new Set(l.trips.filter(([id])=>!lineHidden(routeOf.get(id),id)).map(([id])=>routeOf.get(id)))];
   // Landmark symbols, as on the official city maps, in a 14-unit square.
   const ICONS={
     school:{name:"בית ספר · School",d:["M-4.8,-3.1C-3,-4.1-1.2,-3.9-.3,-3V4C-1.2,3.1-3,2.9-4.8,3.7ZM.3,-3C1.2,-3.9 3,-4.1 4.8,-3.1V3.7C3,2.9 1.2,3.1 .3,4Z",""]},
@@ -375,7 +414,7 @@ function startAtlas(D, options={}) {
   // Streets, rail and their labels follow the lines through pegged points solved for each level.
   const rawPegs=layout.pegs?decode(layout.pegs,Int32Array):null;
   const pegVertex=i=>point(rawPegs[2*i]/4,rawPegs[2*i+1]/4,1,i);
-  const rawVertices=decode(layout.vertices,Uint16Array);
+  const rawVertices=decode(layout.vertices,layout.wideVertices?Int32Array:Uint16Array);
   const graphVertex=i=>point(rawVertices[2*i]/4,rawVertices[2*i+1]/4,2,i);
   const stopIndex=new Map(layout.stopIds.map((id,i)=>[id,i]));
   const rawStops=layout.stopIds.map(id=>[D.stops[id].x,D.stops[id].y]);
@@ -477,20 +516,30 @@ function startAtlas(D, options={}) {
     const layers=[{el,level:"detail",arrows:"arrows"},{el:overviews.get(line.id),level:"overview",arrows:"overviewArrows"}];
     return {line,layers,group,steps,cut,route:el.dataset.route,limited:el.classList.contains("limited")};
   });
-  // A road in or out is drawn pale, under every line, as part of its route.
+  // A road in or out is drawn pale, under every line, as part of its route; so is any stretch of its
+  // city section where it does not serve the city.
   for(const t of trips) for(const layer of t.layers) {
     layer.roads={};
     for(const end of ["from","to"]) if(t.line.beyond?.[end]) {
       const road=makeSvg("path",{"data-route":t.route,"data-trip":t.line.id,"data-beyond":end,class:`beyond f${t.group}`});
       layer.el.parentNode.prepend(road); allPaths.push(road); layer.roads[end]=road;
     }
+    if(t.line.pale) {
+      layer.pale=makeSvg("path",{"data-route":t.route,"data-trip":t.line.id,"data-pale":"",class:`beyond f${t.group}`});
+      layer.el.parentNode.prepend(layer.pale); allPaths.push(layer.pale);
+    }
   }
   const tripById=new Map(trips.map(t=>[t.line.id,t]));
   // A limited trip is drawn in dashes; an invisible solid twin over it takes the pointer, so the
   // line can be hovered, clicked and read in its gaps too.
+  // Its pale stretches get their own, at their own depth under the other lines.
   for(const t of trips) if(t.limited) for(const layer of t.layers) {
     layer.hit=layer.el.cloneNode(false); layer.hit.classList.add("hit");
     layer.el.after(layer.hit); allPaths.push(layer.hit);
+    if(layer.pale) {
+      layer.paleHit=layer.pale.cloneNode(false); layer.paleHit.classList.add("hit");
+      layer.pale.after(layer.paleHit); allPaths.push(layer.paleHit);
+    }
   }
   const locations=[...Object.keys(D.stops).map(id=>({obj:D.stops[id],p:stopVertex(id)})),...D.labels.map(obj=>{
     const raw=[obj.x,obj.y];
@@ -505,7 +554,7 @@ function startAtlas(D, options={}) {
   const CITY={cell:50,close:350};
   let city=null;
   function buildCityArea(){
-    const c=CITY.cell, r=Math.ceil(CITY.close/c), lines=trips.flatMap(t=>t.layers.map(l=>l.drawn).filter(Boolean));
+    const c=CITY.cell, r=Math.ceil(CITY.close/c), lines=trips.flatMap(t=>t.layers.flatMap(l=>l.lines||[]));
     let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
     for(const P of lines) for(const [x,y] of P){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y);}
     if(!isFinite(x0)){city=null;return;}
@@ -551,7 +600,31 @@ function startAtlas(D, options={}) {
     const s=t*(list.length-1), k=Math.max(0,Math.min(list.length-2,Math.floor(s)));
     return list.length>1?list[k]+(s-k)*(list[k+1]-list[k]):list[0];
   };
+  // Fit covers what is shown: the stops of the routes on the map and their whole roads out, or
+  // with nothing on it, the frame of the whole map.
+  function visibleExtent() {
+    const xs=[], ys=[];
+    for(const id in D.stops) if(!stopHidden(id,false)) {xs.push(D.stops[id].x);ys.push(D.stops[id].y);}
+    for(const l of D.labels) if(l.kind==="exit") for(const [id,end] of l.trips) {
+      const P=!lineHidden(routeOf.get(id),id,false) && tripById.get(id)?.layers[1].out?.[end];
+      if(P) for(const [x,y] of P){xs.push(x);ys.push(y);}
+    }
+    if(!xs.length) xs.push(0,D.w), ys.push(0,D.h);
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    for(let i=0;i<xs.length;i++){x0=Math.min(x0,xs[i]);x1=Math.max(x1,xs[i]);y0=Math.min(y0,ys[i]);y1=Math.max(y1,ys[i]);}
+    return {x0:x0-350,y0:y0-350,x1:x1+350,y1:y1+350};
+  }
+  // After routes are turned on or off: the drawing stays, and Fit follows what is now shown.
+  function visibilityChanged() {
+    const next=visibleExtent();
+    if(["x0","y0","x1","y1"].every(k=>next[k]===extent[k])) return;
+    const wasFit=camera.s===camera.fit;
+    Object.assign(extent,next);
+    if(camera.w){camera.fit=fitScale(); if(wasFit || camera.s<=camera.fit) fit(); else panLimit();}
+    schedule();
+  }
   function applyLayout() {
+    labelsDirty=true;
     stopLink=null;
     const foundAt=camera.w && you?.focus ? pagePoint(...locate(you.p)) : null;
     const sheetTop=phone() && guide.dataset.sheet!=="closed" ?
@@ -582,14 +655,18 @@ function startAtlas(D, options={}) {
         // A limited trip is drawn in dashes (see network.js `dashSpans`), with round caps
         // lengthening each by the line's width.
         const dash=limited && graphs[layer.level].spec.dash;
-        const curve=drawTrip(graphs[layer.level],steps,group,dash,cut);
+        const pale=(line.pale?.[stopRule]||[]).map(([a,b])=>[a+cut[0],b+cut[0]]);
+        const curve=drawTrip(graphs[layer.level],steps,group,dash,cut,pale);
         layer.el.setAttribute("d",dash?curve.dashed:curve.d);line[layer.arrows]=curve.arrows;
         layer.hit?.setAttribute("d",curve.d);
-        layer.drawn=curve.points;
+        layer.paleHit?.setAttribute("d",curve.pale.d);
+        layer.pale?.setAttribute("d",dash?curve.pale.dashed:curve.pale.d);
+        // Its line in the city, dark and pale, as separate polylines.
+        layer.lines=[...curve.runs,...curve.pale.runs];
         // Each road's points run outwards, from the city to where it leaves the map.
         layer.out={};
         for(const [end,part] of [["from",curve.before],["to",curve.after]]) if(layer.roads[end]) {
-          layer.roads[end].setAttribute("d",part.d);
+          layer.roads[end].setAttribute("d",dash?part.dashed:part.d);
           layer.out[end]=end==="from"?part.points.slice().reverse():part.points;
         }
       }
@@ -605,14 +682,8 @@ function startAtlas(D, options={}) {
     for(const g of allStops){
       const p=D.stops[g.dataset.stop];g.setAttribute("transform",`translate(${p.x} ${p.y})`);
     }
-    const stops=Object.values(D.stops), xs=stops.map(p=>p.x), ys=stops.map(p=>p.y), wasFit=camera.s===camera.fit;
-    // Fit includes the whole road, including bends outside the city's stop bounds.
-    for(const l of D.labels) if(l.kind==="exit"){
-      const ends=l.trips.map(([id,end])=>tripById.get(id)?.layers[1].out?.[end]).filter(P=>P?.length>1);
-      if(!ends.length) continue;
-      for(const P of ends) for(const [x,y] of P){xs.push(x);ys.push(y);}
-    }
-    Object.assign(extent,{x0:Math.min(...xs)-350,y0:Math.min(...ys)-350,x1:Math.max(...xs)+350,y1:Math.max(...ys)+350});
+    const wasFit=camera.s===camera.fit;
+    Object.assign(extent,visibleExtent());
     if(camera.w){
       camera.fit=fitScale();
       if(target) Object.assign(camera,{x:target.x,y:target.y,s:Math.min(maxScale(),target.s)});
@@ -727,6 +798,20 @@ function startAtlas(D, options={}) {
     setView({straight,enlarge,grid},true);
   }
   recallLayout(new URLSearchParams(location.search));
+  // Which stops draw a line in full, and whether the routes making few stops in the city are shown,
+  // both kept in the query.
+  const keepQuery=q=>history.replaceState(null,"","?"+q+location.hash);
+  function showStopRule() {
+    for(const r of document.getElementsByName("stop-rule")) r.checked=r.value===stopRule;
+  }
+  for(const r of document.getElementsByName("stop-rule")) r.onchange=()=>{
+    stopRule=r.value; applyLayout();
+    const q=new URLSearchParams(location.search);
+    if(stopRule==="all") q.set("stops","all"); else q.delete("stops");
+    keepQuery(q);
+  };
+  showStopRule();
+
   const paletteButtons = new Map();
   // Lines stack in the build's order: where lines cross, the busier family goes over. A hovered or
   // selected route, or the routes of a selected stop or destination, rise above all other lines.
@@ -744,7 +829,11 @@ function startAtlas(D, options={}) {
     // Whether a line is one of those shown in full; null when nothing is selected.
     const shown=(route,trip)=>numbers.size ? numbers.has(route) && (!trips[route] || trip===trips[route]) :
       going ? going.has(route) : sid ? selection.local.includes(route) : null;
-    for (const p of allPaths) p.classList.toggle("muted", shown(p.dataset.route,p.dataset.trip)===false);
+    for (const p of allPaths) {
+      p.classList.toggle("muted", shown(p.dataset.route,p.dataset.trip)===false);
+      p.classList.toggle("excluded", lineHidden(p.dataset.route,p.dataset.trip));
+    }
+    labelsDirty=true;
     const lifted=p=>shown(p.dataset.route,p.dataset.trip)===true;
     for(const {el,base} of stacks){
       const order=[...base.filter(p=>!lifted(p)),...base.filter(lifted)];
@@ -759,11 +848,23 @@ function startAtlas(D, options={}) {
       const id=g.dataset.stop;
       g.classList.toggle("picked", Boolean(sid && selection.ids.includes(id)));
       g.classList.toggle("dim-stop", !served(id));
+      g.classList.toggle("excluded", stopHidden(id));
     }
     // The other routes fade, or are hidden altogether when the rider asks.
     svg.classList.toggle("hide-others", hideOthers && Boolean(selection));
     const pressed=chosen();
-    for (const [n,b] of paletteButtons) b.setAttribute("aria-pressed",String(pressed.has(n)));
+    for (const [n,b] of paletteButtons) {
+      b.setAttribute("aria-pressed",String(pressed.has(n)));
+      b.parentNode.classList.toggle("off",!routeOn(n));
+      b.previousSibling.checked=routeOn(n);
+    }
+    for(const {box,numbers} of groupBoxes) {
+      const on=numbers.filter(routeOn).length;
+      box.checked=on===numbers.length; box.indeterminate=on>0 && on<numbers.length;
+    }
+    const changed=excluded.size+switchedOn.size;
+    $("visibility-note").hidden=!changed;
+    $("visibility-count").textContent=[excluded.size&&`${excluded.size} hidden`,switchedOn.size&&`${switchedOn.size} with few stops shown`].filter(Boolean).join(" · ");
     schedule();
   }
   function button(text, fn, cls) {
@@ -797,6 +898,41 @@ function startAtlas(D, options={}) {
     choose(routes.length?{routes,trips}:null, scroll);
   }
   const pickRoute=(n,e)=>e?.ctrlKey||e?.metaKey||e?.shiftKey ? toggleRoute(n) : choose({routes:[n]});
+  // Turn routes on or off the map. Those turned off leave the selection.
+  function setRoutesOn(numbers, on) {
+    hover=null;
+    for(const n of numbers) {
+      if(sparseRoutes.has(n)) {if(on) switchedOn.add(n); else switchedOn.delete(n);}
+      else if(on) excluded.delete(n); else excluded.add(n);
+    }
+    afterVisibility();
+  }
+  const setRouteOn=(n,on)=>setRoutesOn([n],on);
+  // Only this route on the map, from Alt-clicking its checkbox or its details.
+  const onlyRoute=n=>{setRoutesOn(D.numbers.filter(r=>r!==n),false);setRoutesOn([n],true);};
+  // A checkbox for a group of routes: ticked when all are on, a dash when some are.
+  const groupBoxes=[];
+  function groupBox(numbers, label) {
+    const box=create("input"); box.type="checkbox"; box.setAttribute("aria-label",label);
+    box.onchange=()=>setRoutesOn(numbers,box.checked);
+    groupBoxes.push({box,numbers});
+    return box;
+  }
+  $("reset-visibility").onclick=()=>{excluded.clear();switchedOn.clear();afterVisibility();};
+  // Whatever turned routes on or off, those now off leave the selection, Fit follows and the key,
+  // the search results and the address catch up.
+  function afterVisibility() {
+    stopLink=null;
+    // A chosen stop no route on the map serves, or place none goes to, is let go.
+    if(selection?.stop && selection.ids.every(id=>stopHidden(id,false))) return choose(null,false);
+    if(selection?.destination && !placeShown(selection.destination)) return choose(null,false);
+    const left=(selection?.routes||[]).filter(routeOn);
+    if(selection?.routes && left.length<selection.routes.length) {
+      const trips=Object.fromEntries(Object.entries(selection.trips||{}).filter(([n])=>left.includes(n)));
+      return choose(left.length?{routes:left,trips}:null,false);
+    }
+    visibilityChanged(); refreshSearch(); emphasize(); remember();
+  }
   function routeCard(n, next) {
     const card=create("div",undefined,"route-card"), trip=next.trips?.[n], title=create("h3",`קו ${n} · Route ${n}`);
     if(next.routes.length>1){
@@ -813,7 +949,7 @@ function startAtlas(D, options={}) {
       const trips={...next.trips}; if(picker.value) trips[n]=picker.value; else delete trips[n];
       choose({routes:next.routes,trips});
     };
-    card.append(picker);
+    card.append(picker,button("רק הקו הזה במפה · Only this route on the map",()=>onlyRoute(n),"link only-route"));
     for (const d of lines.filter(d=>!trip || d.id===trip)) {
       // A route that leaves the city is named by where it comes from or goes to.
       const a=d.from || D.stops[d.start], b=d.to || D.stops[d.end];
@@ -832,16 +968,19 @@ function startAtlas(D, options={}) {
   }
   function choose(next, scroll=true) {
     if(next && you) you.focus=false;
+    // A chosen route is turned on.
+    for(const n of next?.routes||[]) {excluded.delete(n); if(sparseRoutes.has(n)) switchedOn.add(n);}
     selection=next; hover=null;
+    // Fit covers the routes with few stops only while they are shown.
+    visibilityChanged(); refreshSearch();
     const info=$("info"); info.replaceChildren(); info.hidden=!next;
-    $("matches").replaceChildren();
     if (next) {
       info.append(button("×",()=>choose(null),"clear"));
       info.firstChild.setAttribute("aria-label","Clear selection");
       const hide=create("label",undefined,"hide-others"), box=create("input");
       box.type="checkbox"; box.checked=hideOthers;
       box.onchange=()=>{hideOthers=box.checked;emphasize();remember();};
-      hide.append(box,"הסתר קווים אחרים · Hide other routes");
+      hide.append(box,"רק הקווים שנבחרו · Only selected routes");
       if (next.stop) {
         const s=D.stops[next.stop], title=create("h3",s.he); title.dir="auto"; info.append(title,create("small",s.en),hide);
         const single=next.ids.length===1, kinds=next.ids.map(i=>D.stops[i].kind);
@@ -869,17 +1008,20 @@ function startAtlas(D, options={}) {
   }
   $("date").textContent=D.date;
   if(D.geo?.source) $("boundary-date").textContent=` (city limits as of ${D.geo.source.timestamp.slice(0,10)})`;
-  $("intro").textContent=`${D.numbers.length} routes · ${D.colors.length} corridor families. Choose routes to see them together, with their directions and trips; choose a route again to take it away.`;
   // The rules deciding what the map shows, from the build's own settings.
   const R=D.rules, day=new Date(D.date+"T12:00");
   const dayHe=day.toLocaleDateString("he-IL",{weekday:"long"}), dayEn=day.toLocaleDateString("en-GB",{weekday:"long"});
   for(const [he,en] of [
-    [`כל קו שעוצר ב${R.city.he} לפחות ${R.stops} פעמים בתחנות שאפשר לעלות בהן ולרדת בהן, ללא קשר למספר הקו או למפעיל.${[R.extent[0],R.passing[0]].filter(Boolean).map(t=>" "+t).join("")}`,
-     `Every route making at least ${R.stops} stops in ${R.city.en} where riders may both board and alight, whatever its number or operator.${[R.extent[1],R.passing[1]].filter(Boolean).map(t=>" "+t).join("")}`],
+    [`כל קו שעוצר ב${R.city.he} לפחות ${R.stops} פעמים בתחנות שאפשר לעלות בהן ולרדת בהן, ללא קשר למספר הקו או למפעיל.${R.extent[0]?" "+R.extent[0]:""} לא נספרות תחנות בכביש ממוספר או בלי רחוב, מחוץ לגבול העיר או עד ${R.edge} מ' ממנו: צמתים בכביש שעובר ליד העיר.`,
+     `Every route making at least ${R.stops} stops in ${R.city.en} where riders may both board and alight, whatever its number or operator.${R.extent[1]?" "+R.extent[1]:""} Stops on a numbered road, or with no street, outside the city limits or within ${R.edge} m of them do not count: they are junctions on a highway passing the city.`],
     [`קווי הסעה לתלמידים אינם מוצגים: עד ${R.limited} נסיעות בכיוון, שמתחילות או מסתיימות בבית ספר.`,
      `School runs are left out: directions with at most ${R.limited} trips that start or end at a school.`],
-    ["קו שמגיע ממקום אחר או ממשיך אליו מצויר רק בתוך העיר. מעבר לתחנה האחרונה בעיר הוא ממשיך כקו בהיר, בלי תחנות, אל חץ שמציין לאן. חץ שפונה פנימה מציין כביש שבו האוטובוסים רק נכנסים לעיר, ומאין.",
-     "A route from or to elsewhere is drawn within the city only. Past its last stop in the city it runs on as a pale line, without stops, to an arrow naming where it goes. An arrow pointing in marks a road buses only come in by, naming where from."],
+    ["קו שמגיע ממקום אחר או ממשיך אליו מצויר רק בתוך העיר. מעבר לתחנה האחרונה בעיר הוא ממשיך כקו בהיר, בלי תחנות, אל חץ שנושא את שם המקום: פונה החוצה בכביש שבו האוטובוסים יוצאים, ופנימה בכביש שבו הם רק נכנסים. מקום שכבישי הכניסה והיציאה שלו קרובים זה לזה מסומן פעם אחת.",
+     "A route from or to elsewhere is drawn within the city only. Past its last stop in the city it runs on as a pale line, without stops, to an arrow named for the place: pointing out where buses leave by that road, and in where they only come in by it. A place is named once where its roads in and out leave the map close together."],
+    [`קו מצויר במלואו רק בין התחנה הראשונה לאחרונה שבהן הוא משרת את העיר, ובהיר בשאר הדרך, וגם במקום שבו הוא עובר ${R.skipped} תחנות או יותר של קווים אחרים בדרכו בלי לעצור.`,
+     `A line is drawn in full only between its first and last stops serving the city, and pale elsewhere, including where it passes ${R.skipped} or more stops other routes serve on its road without stopping. By default a stop serves the city where riders may board and alight (at a trip's first stop, board; at its last, alight); under Appearance, every stop can count instead.`],
+    ...(sparseTrips.size ? [[`מוצגים בבחירה גם קווים שעוצרים בעיר פחות מ־${R.stops} פעמים כאלה, מהתחנה הראשונה שלהם בעיר עד האחרונה. קו שבו רק כיוון אחד עוצר מספיק, ושני כיווניו נוסעים באותן דרכים, נחשב כזה.`,
+      `Routes making fewer than ${R.stops} such stops in the city are listed apart and shown when chosen, from their first to their last stop in it; those making too few both ways are grey. Where a route's two directions share their roads in the city, it serves the city only if both directions make enough stops, since its one line stands for both.`]] : []),
     [`לפי לוח הזמנים של ${dayHe}, ${D.date}; קווים שאינם נוסעים ביום זה אינם מוצגים.`,
      `As scheduled on ${dayEn}, ${D.date}; routes not running that day are left out.`],
     [`קו מקווקו: עד ${R.limited} נסיעות בכיוון ביום זה. הקיווקו מציין רק שירות מוגבל.`,
@@ -905,28 +1047,48 @@ function startAtlas(D, options={}) {
     return [shown.map(({a,b,both})=>a.he===b.he?`${a.he} ↺`:`${a.he} ${both?"⇄":"←"} ${b.he}`).join(" · "),
       english ? shown.map(({a,b,both})=>a.he===b.he?`${a.en} ↺`:`${a.en} ${both?"⇄":"→"} ${b.en}`).join(" · ") : ""];
   }
-  for (const i of D.colors.keys()) {
-    const row=create("div",undefined,"family-row f"+i);
-    for (const n of D.numbers.filter(n=>D.family[n]===i)) {
+  // A checkbox at the head of each list turns all of it on or off.
+  for(const [list,numbers,he,en] of [["palette",D.numbers.filter(n=>!sparseRoutes.has(n)),"כל הקווים","All routes"],
+    ["sparse-palette",D.numbers.filter(n=>sparseRoutes.has(n)),"כולם","All of these"]]) if(numbers.length) {
+    const head=create("label",undefined,"all-routes");
+    head.append(groupBox(numbers,`Show ${en.toLowerCase()} on the map`),`${he} · ${en}`);
+    $(list).append(head);
+  }
+  // Routes are listed in number order; each number's badge carries its colour.
+  for (const list of ["palette","sparse-palette"]) {
+    const row=create("div",undefined,"route-list");
+    for (const n of D.numbers.filter(n=>sparseRoutes.has(n)===(list==="sparse-palette"))) {
+      const i=D.family[n];
       const entry=button("",()=>{
         // The list stays put under the pointer as the selection above it grows or shrinks.
         const top=entry.getBoundingClientRect().top;
         toggleRoute(n,false);
         guide.scrollTop+=entry.getBoundingClientRect().top-top;
       },"route-entry"), [he,en]=routeEnds(n);
+      // Its checkbox turns it on or off the map; the entry itself chooses it.
+      const item=create("div",undefined,"route-item"), box=create("input");
+      box.type="checkbox"; box.setAttribute("aria-label",`Show route ${n} on the map`);
+      box.onchange=()=>setRouteOn(n,box.checked);
+      // The cancelled click restores the box after this handler, so the key is redrawn after it.
+      box.onclick=e=>{if(e.altKey){e.preventDefault();onlyRoute(n);setTimeout(emphasize);}};
+      box.title="Alt-click: only this route";
       const b=create("span",n,"bullet f"+i+(limitedRoute(n)?" limited":"")), ends=create("span",undefined,"ends"), names=create("span",he);
       b.style.setProperty("--ink",inks[i]); names.dir="rtl"; names.lang="he";
       ends.append(names); if(en) ends.append(create("small",en));
       entry.append(b,ends); entry.setAttribute("aria-label",`Route ${n}${limitedRoute(n)?", limited service":""}: ${en||he}`);
       paletteButtons.set(n,entry);
-      entry.onpointerenter=e=>{if(e.pointerType==="mouse" && !selection){hover=n;emphasize();}};
+      entry.onpointerenter=e=>{if(e.pointerType==="mouse" && !selection && !excluded.has(n)){hover=n;emphasize();}};
       entry.onpointerleave=()=>{if(hover){hover=null;emphasize();}};
-      row.append(entry);
+      item.append(box,entry); row.append(item);
     }
-    $("palette").append(row);
+    $(list).append(row);
   }
-  const places=Object.entries(D.destinations);
-  $("connections").hidden=$("exit-key").hidden=!places.length;
+  // The routes with few stops in the city are listed apart; each is shown when chosen, alone or
+  // with any others.
+  $("sparse-routes").hidden=!sparseRoutes.size;
+  $("sparse-note").textContent=`Fewer than ${D.rules.stops} stops in the city where riders can both board and alight, each way. Tick one to show it on the map, or choose it.`;
+  $("intro").textContent=`${D.numbers.filter(n=>!sparseRoutes.has(n)).length} routes · ${D.colors.length-(sparseRoutes.size?1:0)} corridor families. Choose routes to see them together, with their directions and trips; choose a route again to take it away. Untick a route to hide it from the map.`;
+  $("exit-key").hidden=!Object.keys(D.destinations).length;
   const kinds=Object.keys(ICONS).filter(k=>D.labels.some(l=>l.kind==="landmark" && l.icon===k));
   $("landmark-key").hidden=!kinds.length;
   for(const k of kinds) {
@@ -935,17 +1097,13 @@ function startAtlas(D, options={}) {
     if(stroke) svgIcon.append(makeSvg("path",{d:stroke,class:"landmark-stroke"}));
     const item=create("span",undefined); item.append(svgIcon,ICONS[k].name); $("landmark-key").append(item);
   }
-  for (const [place,d] of places) {
-    const b=button(place,()=>{setDrawer(false);fit();choose({destination:place});});
-    // Isolate each number so a Hebrew suffix (60א) does not reorder the list.
-    const routes=d.routes.map(n=>`\u2068${n}\u2069`).join(" · ");
-    b.append(create("small",[d.en,routes].filter(Boolean).join(" · "))); $("cities").append(b);
-  }
   // The selection is kept in the query, after the city and layout, which loader.js and
   // rememberLayout set; the layout controls keep it.
   function remember() {
     const q=new URLSearchParams(location.search), s=selection;
-    for(const key of ["route","trip","stop","destination","hide"]) q.delete(key);
+    for(const key of ["route","trip","stop","destination","hide","exclude","add","intercity"]) q.delete(key);
+    for(const n of switchedOn) q.append("add",n);
+    for(const n of excluded) q.append("exclude",n);
     if(s?.routes){for(const n of s.routes){q.append("route",n);if(s.trips?.[n])q.append("trip",s.trips[n]);}}
     else if(s?.stop) q.set("stop",s.stop);
     else if(s?.destination) q.set("destination",s.destination);
@@ -953,17 +1111,27 @@ function startAtlas(D, options={}) {
     history.replaceState(null,"","?"+q+location.hash);
   }
   const searchable=Object.entries(D.stops).map(([id,s])=>[id,`${s.he} ${s.en} ${s.code} ${id}`.toLocaleLowerCase()]);
-  $("lookup").oninput=()=>{
+  // The search finds stops on the map and the places beyond the city its routes go to, so either
+  // can be chosen from the keyboard.
+  const placeShown=place=>D.destinations[place].routes.some(n=>D.lines[n].some(l=>
+    !lineHidden(n,l.id,false) && (l.from?.he===place || l.to?.he===place)));
+  function refreshSearch() {
     const out=$("matches"); out.replaceChildren();
     const q=$("lookup").value.trim().toLocaleLowerCase();
     if (!q) return;
-    const results=searchable.filter(([,v])=>v.includes(q)).slice(0,12);
-    if (!results.length) out.append(create("p","No scheduled stop found."));
+    const places=Object.entries(D.destinations).filter(([he,d])=>`${he} ${d.en}`.toLocaleLowerCase().includes(q) && placeShown(he)).slice(0,4);
+    const results=searchable.filter(([id,v])=>v.includes(q) && !stopHidden(id,false)).slice(0,12-places.length);
+    if (!results.length && !places.length) out.append(create("p","No scheduled stop or place found."));
+    for (const [place,d] of places) {
+      const b=button(`→ ${place}`,()=>{if(!placeShown(place)) return refreshSearch(); $("lookup").value=""; out.replaceChildren(); setDrawer(false); fit(); choose({destination:place});});
+      b.append(create("small",`${d.en?d.en+" · ":""}routes to and from there: ${d.routes.map(n=>`\u2068${n}\u2069`).join(" · ")}`)); out.append(b);
+    }
     for (const [id] of results) {
-      const s=D.stops[id], b=button(s.he,()=>{stopAt(id,true); $("lookup").value=""; setDrawer(false);});
+      const s=D.stops[id], b=button(s.he,()=>{if(stopHidden(id,false)) return refreshSearch(); $("lookup").value=""; stopAt(id,true); setDrawer(false);});
       b.append(create("small",`${s.en} · ${s.code}${platformText(s)}`)); out.append(b);
     }
-  };
+  }
+  $("lookup").oninput=refreshSearch;
   $("lookup").onkeydown=e=>{if(e.key==="Enter") $("matches").querySelector("button")?.click();};
   $("in").onclick=()=>zoom(1.65); $("out").onclick=()=>zoom(1/1.65);
   $("fit").onclick=()=>{if(you) you.focus=false;fit();};
@@ -1124,10 +1292,9 @@ function startAtlas(D, options={}) {
     if(stopLink?.id===id && stopLink.detail===detail) return stopLink.point;
     const {x,y}=D.stops[id];
     let best=Infinity,point=null;
-    for(const {line,layers} of trips) {
-      if(!line.stops.includes(id)) continue;
-      const pts=layers[detail?0:1].drawn;
-      for(let i=1;i<pts.length;i++) {
+    for(const {line,layers,route} of trips) {
+      if(!line.stops.includes(id) || lineHidden(route,line.id,false)) continue;
+      for(const pts of layers[detail?0:1].lines||[]) for(let i=1;i<pts.length;i++) {
         const [a,b]=pts[i-1],[c,d]=pts[i],dx=c-a,dy=d-b;
         const t=Math.min(1,Math.max(0,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy || 1)));
         const u=a+t*dx,v=b+t*dy,dist=(u-x)**2+(v-y)**2;
@@ -1212,7 +1379,7 @@ function startAtlas(D, options={}) {
       if(i>=0 && i<cols && j>=0 && j<rows) cells[j*cols+i]=1;
       else outsideInk.add(i+","+j);
     };
-    for(const t of trips) for(const pts of [t.layers[detail?0:1].drawn,...Object.values(t.layers[detail?0:1].out||{})]) {
+    for(const t of trips) for(const pts of [...(t.layers[detail?0:1].lines||[]),...Object.values(t.layers[detail?0:1].out||{})]) {
       if(!pts) continue;
       let prev=null;
       for(const p of pts) {
@@ -1249,7 +1416,8 @@ function startAtlas(D, options={}) {
     const badges=[], labelScale=w<350 && h<550 ? (h<400?.72:.75) : w<400 && h<550 ? .85 : 1,
       exitLabelScale=compactLabels&&w>=350&&w<450?.9:labelScale;
     function terminusSpec(l) {
-      const routes=selection?.routes || picked ? l.routes.filter(n=>selectedNumbers.includes(n)) : selection ? [] : l.routes;
+      const routes=(selection?.routes || picked ? l.routes.filter(n=>selectedNumbers.includes(n)) : selection ? [] : l.routes)
+        .filter(n=>!routeHidden(n));
       if(!routes.length) return;
       const [px,py]=pagePoint(l.x,l.y);
       if(px<-80||py<-80||px>w+80||py>h+80) return;
@@ -1314,7 +1482,7 @@ function startAtlas(D, options={}) {
       if(!active && ((type==="place" && !l.major && s<.135) ||
           (type==="street" && s<(l.major?.24:.41)) || (type==="terminal" && s<.20) ||
           (type==="junction" && s<.48))) return;
-      if(l.stop && l!==selectedStop && (l.stop===picked || (selectedNumbers.length &&
+      if(l.stop && l!==selectedStop && (l.stop===picked || stopHidden(l.stop) || (selectedNumbers.length &&
           !selectedNumbers.some(n=>D.stops[l.stop].routes.includes(n))))) return;
       const bare=t=>t.replace(/["'״׳]/g,"");
       if(type==="place" && badges.some(([n,bx,by])=>(bare(l.he).includes(bare(n))||bare(n).includes(bare(l.he))) && Math.hypot(px-bx,py-by)<300)) return;
@@ -1339,17 +1507,24 @@ function startAtlas(D, options={}) {
         frag.append(g);return;
       }
     }
-    // A route leaving the city runs on, pale and never dashed, since dashes mean limited service,
+    // A route leaving the city runs on, pale, and dashed as its line is where it is limited service,
     // along the road it takes until it leaves the map, and ends there in an arrowhead named for where
     // its buses go. Routes on one road out share it as they share a street in the city, and part
     // where their roads do; routes leaving the map together share one arrowhead, striped like their
     // lines, with a name for each place they go. Every arrowhead is reserved before any name is
     // placed, so no name sits on one; the returned function places the names.
     function exitArrow(group) {
-      const shown=group.filter(l=>!selection || l.he===selection.destination || l.routes.some(n=>chosenRoutes.has(n)));
+      // The trips an arrow stands for: those on the map, of the chosen routes and directions if any.
+      // Each place is named only for those, and only with their routes.
+      const counted=id=>{
+        const n=routeOf.get(id), trip=selection?.trips?.[n];
+        return !lineHidden(n,id) && (!chosenRoutes.size || (chosenRoutes.has(n) && (!trip || trip===id)));
+      };
+      const shown=group.filter(l=>l.trips.some(([id])=>counted(id)) &&
+        (!selection || l.he===selection.destination || chosenRoutes.size));
       if(!shown.length) return;
       // A road only buses coming in take points in, its names saying where they come from.
-      const inbound=l=>l.trips.every(([id,end])=>end==="from" || (chosenRoutes.size && !chosenRoutes.has(tripById.get(id)?.route)));
+      const inbound=l=>l.trips.every(([id,end])=>end==="from" || !counted(id));
       const arriving=shown.every(inbound);
       const spec=graphs[detail?"detail":"overview"].spec, level=detail?0:1;
       const width=Math.max(2,spec.stroke*s), pitch=Math.max(width+1,spec.pitch*s);
@@ -1363,7 +1538,7 @@ function startAtlas(D, options={}) {
       const lanes=new Map();
       for(const l of shown) for(const [id,end] of l.trips){
         const t=tripById.get(id), P=t?.layers[level].out?.[end];
-        if(!P || P.length<2 || (chosenRoutes.size && !chosenRoutes.has(t.route))) continue;
+        if(!P || P.length<2 || !counted(id)) continue;
         const pts=P.map(p=>pagePoint(...p)), E=pts.at(-1);
         const lane=lanes.get(t.group) || {group:t.group,E,T:exitTangent(pts),oldT:oldTangent(pts),pts,routes:new Set()};
         lane.routes.add(t.route); lanes.set(t.group,lane);
@@ -1422,10 +1597,18 @@ function startAtlas(D, options={}) {
       const g=makeSvg("g",{"data-kind":"exit",...(destination?{"data-destination":destination}:{})});
       return ()=>{
         const names=[];
+        // A place is named once where its roads in and out leave the map near each other; the
+        // arrowheads say which way each runs. At overview, once for the whole map each way.
         for(const l of shown){
-          const active=l.he===selection?.destination || l.routes.some(n=>chosenRoutes.has(n)), key=`exit/${inbound(l)?"from":"to"}/${l.he}`;
-          if(!detail && !active && named.has(key)) continue;
-          named.set(key,[]);
+          const active=l.he===selection?.destination || l.routes.some(n=>chosenRoutes.has(n));
+          const key=`exit/${l.he}`, way=`${key}/${inbound(l)?"in":"out"}`;
+          // The name is shown once; a nearby arrow keeps just its own routes' numbers.
+          if(named.get(key)?.some(([x,y])=>Math.hypot(arrow.tip[0]-x,arrow.tip[1]-y)<220)) {
+            names.push(...placeName(l,exitLabelScale,true)); continue;
+          }
+          if(!detail && !active && named.has(way)) continue;
+          if(!named.has(key)) named.set(key,[]);
+          named.get(key).push(arrow.tip); named.set(way,[]);
           names.push(...placeName(l));
         }
         const {tip}=arrow, butt=[tip[0]-ux*(head-.5),tip[1]-uy*(head-.5)];
@@ -1454,10 +1637,15 @@ function startAtlas(D, options={}) {
         exitGroups.push([g,stripes.some(lane=>lane.routes.has(hover)),
           Math.max(...stripes.flatMap(lane=>[...lane.routes].map(n=>rank.get(n)??-1))),hit]);
       };
-      function placeName(l,scale=exitLabelScale){        // Beside the name, as on a terminus badge, the numbers of the routes going there, in a column
+      function placeName(l,scale=exitLabelScale,numbersOnly=false){        // Beside the name, as on a terminus badge, the numbers of the routes going there, in a column
         // no taller than the name, so crowded names keep their height.
-        const routes=exitRoutes(l.routes,chosenRoutes);
-        const from=inbound(l), he=from?`מ${l.he}`:`אל ${l.he}`, en=!compactLabels&&l.en?`${from?"from":"to"} ${l.en}`:"",
+        const routes=l.routes.filter(n=>l.trips.some(([id])=>routeOf.get(id)===n && counted(id)));
+        // The arrowhead says which way buses run; only a place buses just come from, sharing an
+        // arrow pointing out, is named as where they come from.
+        const from=!arriving && inbound(l);
+        // A number-only label next to the place's name keeps "from" where its arrow points the other way.
+        const he=numbersOnly?(from?"מ־":""):from?`מ${l.he}`:l.he,
+          en=!compactLabels&&(numbersOnly?from:l.en)?(numbersOnly?"from":`${from?"from ":""}${l.en}`):"",
           size=compactLabels?9:12, subsize=size-2, textH=en?size+subsize+6:size+5;
         const rows=routes.length?Math.min(routes.length,Math.max(1,Math.floor(textH/17))):0, cols=routes.length?Math.ceil(routes.length/rows):0;
         const tw=Math.max(textWidth(he,size,700),textWidth(en,subsize,500))+6;
@@ -1550,7 +1738,7 @@ function startAtlas(D, options={}) {
             if(!available(x,y,ww,hh,undefined,true)) used.push(boxAt(x,y));
           }
         }
-        if(x===undefined&&scale>.54) return placeName(l,Math.max(.54,scale*.8));
+        if(x===undefined&&scale>.54) return placeName(l,Math.max(.54,scale*.8),numbersOnly);
         if(x===undefined){
           // With no free spot, the name goes where it covers least, above all no arrow, weighing
           // heavily how much nearer it would sit to another arrowhead than to its own.
@@ -1624,9 +1812,9 @@ function startAtlas(D, options={}) {
     // At overview one bullet stands for each family: its first full-service route, if it has one.
     const numbers=selection ? selectedNumbers : overviewKey ?
       [...D.numbers].sort((a,b)=>limitedRoute(a)-limitedRoute(b)) : D.numbers;
-    for (const n of numbers) {
+    for (const n of numbers.filter(n=>!routeHidden(n))) {
       if(overviewKey && shownFamilies.has(D.family[n])) continue;
-      const line=chosenDirection(n) || D.lines[n][0];
+      const line=chosenDirection(n) || D.lines[n].find(l=>!lineHidden(n,l.id));
       if (!line) continue;
       const probes=[...arrows(line)].sort((a,b)=>Math.abs(a[0]-camera.x)+Math.abs(a[1]-camera.y)-Math.abs(b[0]-camera.x)-Math.abs(b[1]-camera.y));
       for (const [x,y] of probes) {
@@ -1656,9 +1844,26 @@ function startAtlas(D, options={}) {
     $("scale").firstElementChild.style.width=`${meters*s}px`;
     $("scale").firstElementChild.hidden=!trueScale;
     $("scale").lastElementChild.textContent=trueScale?`≈ ${meters>=1000?meters/1000+" km":meters+" m"}`:"לא לפי קנה מידה · Not to scale";
-    annotations(detail);
+    // Where placing the labels is slow, as with many places beyond the city shown, a pan moves the
+    // labels already placed and places them afresh once it stops.
+    // Anything else changing them (the selection, visibility, hover or layout) places them afresh.
+    const key=`${s}|${w}|${h}|${detail}`, layer=$("annotations");
+    if(slowLabels && labelsAt?.key===key && !relabel && !labelsDirty) {
+      clearTimeout(settle);
+      if(x===labelsAt.x && y===labelsAt.y) layer.removeAttribute("transform");
+      else {
+        layer.setAttribute("transform",`translate(${(labelsAt.x-x)*s} ${(labelsAt.y-y)*s})`);
+        settle=setTimeout(()=>{relabel=true;schedule();},150);
+      }
+    } else {
+      relabel=false; labelsDirty=false; clearTimeout(settle);
+      const t0=performance.now();
+      annotations(detail);
+      slowLabels=performance.now()-t0>40; labelsAt={x,y,key}; layer.removeAttribute("transform");
+    }
     drawYou();
   }
+  let slowLabels=false, labelsAt=null, relabel=false, settle=0;
   new ResizeObserver(()=>{
     const {width:w,height:h}=svg.getBoundingClientRect();
     if(!w||!h) return;
@@ -1772,11 +1977,20 @@ function startAtlas(D, options={}) {
   function recall(kept) {
     const routes=kept.getAll("route").filter(n=>D.lines[n]);
     hideOthers=kept.get("hide")==="1";
+    const on=ticked(kept).join();
+    if(on!==[...switchedOn].join()) {
+      switchedOn.clear(); for(const n of on.split(",").filter(Boolean)) switchedOn.add(n);
+    }
+    excluded.clear();
+    for(const n of kept.getAll("exclude")) if(D.lines[n]) excluded.add(n);
+    const rule=kept.get("stops")==="all"?"all":"strict";
+    if(rule!==stopRule) {stopRule=rule;showStopRule();applyLayout();}
     if(routes.length) choose({routes,trips:Object.fromEntries(kept.getAll("trip").flatMap(id=>
       routes.filter(n=>D.lines[n].some(d=>d.id===id)).map(n=>[n,id])))});
     else if(D.stops[kept.get("stop")]) stopAt(kept.get("stop"),false,true);
     else if(D.destinations[kept.get("destination")]) choose({destination:kept.get("destination")});
     else if(selection) choose(null);
+    visibilityChanged(); refreshSearch(); emphasize();
   }
   recall(new URLSearchParams(location.search));
   addEventListener("popstate",()=>{

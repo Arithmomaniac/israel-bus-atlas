@@ -6,12 +6,15 @@ import json
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache, lru_cache
+from itertools import pairwise
 from pathlib import Path
 
 import networkx as nx
 import numpy as np
 import pandas as pd
+import shapely
+import shapely.geometry
 from pyproj import Transformer
 from shapely import transform
 from shapely.geometry import LineString, Point
@@ -24,6 +27,13 @@ PALETTE = ("#0039a6", "#ff6319", "#6cbe45", "#996633", "#fccc0a", "#b933ad", "#e
 ITM = Transformer.from_crs(4326, 2039, always_xy=True)
 # A stop named for a school: בית ספר, בית הספר, בי"ס, בי''ס, ביה"ס.
 SCHOOL = r"בית (?:ה)?ספר|ביה?(?:\"|''|״)ס"
+# A run passing at least this many stops in a row that other routes serve on its road is express
+# there, and drawn pale.
+SKIPPED_STOPS = 3
+# A route's two directions run on the same roads where each shares at least this much of its length
+# in the city with the other, within ``SAME_ROAD`` metres; then the route serves the city only if
+# both directions do, since its line on the map stands for both.
+SHARED_ROADS, SAME_ROAD = .75, 40.
 
 
 @dataclass(frozen=True)
@@ -94,11 +104,45 @@ class RoadNetwork:
                 == self.components[self.ends[current.road_index][0]])
 
 
-def classify_routes(routes, stops, city=DEFAULT):
+@cache
+def city_limits(city):
+    """The city's municipal limits (``City.boundary_file``) in ITM, or None for a city without a boundary
+    relation; a city with one must have its file, since which stops count depends on it."""
+    if not city.boundary_file.exists():
+        if city.boundary:
+            raise FileNotFoundError(f"{city.boundary_file} is missing: run scripts.fetch_boundary --city {city.slug}")
+        return None
+    limits = shapely.geometry.shape(json.loads(city.boundary_file.read_text(encoding="utf-8"))["geometry"])
+    return shapely.transform(limits, lambda xy: np.column_stack(ITM.transform(*xy.T)))
+
+
+def edge_stops(stops, city=DEFAULT):
+    """Which stops (rows with ``stop_lon``, ``stop_lat``, ``street``, ``city`` and ``stop_name``) are
+    highway junctions at the city's edge: on a numbered road or with no street, within ``city.edge``
+    of its limits or outside them, and not added to the city by ``City.areas`` or ``City.stops``."""
+    stops = stops.reset_index(drop=True)
+    limits = city_limits(city)
+    if limits is None or "stop_lon" not in stops or not len(stops):
+        return np.zeros(len(stops), dtype=bool)
+    street = stops["street"] if "street" in stops else pd.Series("", index=stops.index)
+    road = street.fillna("").str.fullmatch(r"\d*").to_numpy()
+    added = np.array([c in city.areas or n in city.stops for c, n in zip(stops["city"], stops["stop_name"])], dtype=bool)
+    x, y = ITM.transform(pd.to_numeric(stops["stop_lon"]).to_numpy(), pd.to_numeric(stops["stop_lat"]).to_numpy())
+    points = shapely.points(x, y)
+    near = ~shapely.contains(limits, points) | (shapely.distance(limits.boundary, points) < city.edge)
+    return road & near & ~added
+
+
+def classify_routes(routes, stops, city=DEFAULT, shapes=None):
     """Mark a route-direction local ("urban") if its representative trip makes at least
-    ``REAL_STOPS`` stops in the city at which riders may both board and alight, not counting stops
-    on the city's highways, unless it is a school run ("school"): limited service starting or
+    ``REAL_STOPS`` stops in the city at which riders may both board and alight, not counting
+    highway junctions at its edge (``edge_stops``), unless it is a school run ("school"): limited service starting or
     ending at a stop named for a school.
+
+    Any other route-direction is "sparse": it makes too few such stops to serve the city. With
+    ``shapes``, mapping ``(route_id, direction_id)`` to a shape's coordinates, a direction serving
+    the city is sparse too where its route's other direction is and both run on the same roads in
+    the city (``same_roads``): one line on the map stands for both, so it must serve both ways.
 
     ``from_city`` and ``to_city`` name where a trip starts or ends outside the city (empty when
     inside); ``section_first`` and ``section_last`` are the stop sequences of its first and last
@@ -111,7 +155,7 @@ def classify_routes(routes, stops, city=DEFAULT):
         if column not in stops:
             stops[column] = ""
     stops["inside"] = [city.contains(c, n) for c, n in zip(stops["city"], stops["stop_name"])]
-    stops["real"] = (stops["inside"] & ~stops["street"].isin(city.highways) &
+    stops["real"] = (stops["inside"] & ~edge_stops(stops, city) &
                      stops["pickup_type"].isin(["", "0"]) & stops["drop_off_type"].isin(["", "0"]))
     trips = {}
     for trip, group in stops.groupby("trip_id"):
@@ -138,9 +182,89 @@ def classify_routes(routes, stops, city=DEFAULT):
                                           result["last_stop"].fillna("").str.contains(SCHOOL))
     urban = (result["real_stops"] >= REAL_STOPS) & ~school
     leaves = (result["from_city"] != "") | (result["to_city"] != "")
-    result["kind"] = np.where(urban, "urban", np.where(school, "school", "intercity"))
+    result["kind"] = np.where(urban, "urban", np.where(school, "school", "sparse"))
     result["classification_note"] = np.where(urban & leaves, "leaves the city", "")
+    if shapes is not None:
+        by_trip = {trip: group for trip, group in stops.groupby("trip_id")}
+        lines = {}
+
+        def line(row):
+            if row.rep_trip not in lines:
+                coords = city_section(shapes[row.route_id, row.direction_id], by_trip[row.rep_trip], row)
+                lines[row.rep_trip] = LineString(np.column_stack(ITM.transform(*np.asarray(coords, dtype=float).T)))
+            return lines[row.rep_trip]
+
+        rows = list(result.itertuples(index=False))
+        # One service's two directions share its operator, and the line and branch in the feed's
+        # route_desc ("37011-2-1": line 37011, direction 2, branch 1); a public number alone can
+        # belong to several services, and one line to several branches.
+        def service(row):
+            line, _, branch = (str(getattr(row, "route_desc", "") or "").split("-") + ["", "", ""])[:3]
+            return (getattr(row, "agency", ""), line or row.short_name, branch)
+
+        one_way = [row.kind == "urban" and any(
+            other.kind == "sparse" and service(other) == service(row) and other.direction_id != row.direction_id
+            and other.section_last > other.section_first and same_roads(line(row), line(other))
+            for other in rows) for row in rows]
+        result.loc[one_way, "kind"] = "sparse"
+        result.loc[one_way, "classification_note"] = "serves the city one way only, on the same roads"
     return result
+
+
+def same_roads(a, b, share=SHARED_ROADS, reach=SAME_ROAD, step=10.):
+    """Whether two lines run on the same roads: each has at least ``share`` of its length within
+    ``reach`` of the other."""
+    def on(x, y):
+        if x.length <= 0:
+            return 0.
+        points = shapely.points([x.interpolate(t).coords[0] for t in np.arange(0, x.length, step)])
+        return float(np.mean(shapely.distance(y, points) < reach))
+    return on(a, b) >= share and on(b, a) >= share
+
+
+def serving_stops(trip_stops, city=DEFAULT):
+    """Which of a trip's stops (in travel order) serve the city, under each stop rule: ``strict``,
+    stops in the city, not highway junctions at its edge, where riders may board and alight, though at its first stop
+    they need only board and at its last only alight; ``all``, every stop in the city where riders
+    may board or alight. A trip's line is drawn in full between its first and last such stop."""
+    stops = trip_stops.reset_index(drop=True)
+
+    def column(name):
+        return stops[name] if name in stops else pd.Series("", index=stops.index)
+
+    inside = np.array([city.contains(c, n) for c, n in zip(column("city"), column("stop_name"))], dtype=bool)
+    board = column("pickup_type").isin(["", "0"]).to_numpy()
+    alight = column("drop_off_type").isin(["", "0"]).to_numpy()
+    first, last = np.arange(len(stops)) == 0, np.arange(len(stops)) == len(stops)-1
+    highway = edge_stops(stops, city)
+    return {"strict": inside & ~highway & (board | last) & (alight | first), "all": inside & (board | alight)}
+
+
+def pale_spans(along, serving, skipped=(), total=None, least=SKIPPED_STOPS, near=25., shortest=30.):
+    """Stretches of a trip's line, as ``[start, end]`` distances along it, drawn pale: before its
+    first and after its last stop serving the city (``serving``, a flag for each of its stops at
+    distances ``along``), all of it where fewer than two do, and between two of its stops where it
+    passes at least ``least`` stops other routes serve on the same road (``skipped``, distances
+    along it) without stopping. Stretches shorter than ``shortest`` are left out."""
+    along, serving = np.asarray(along, dtype=float), np.asarray(serving, dtype=bool)
+    total = float(along[-1] if total is None else total)
+    if serving.sum() < 2:
+        return [[0., total]]
+    lo, hi = along[serving][0], along[serving][-1]
+    spans = [[0., lo]]
+    skipped = np.asarray(skipped, dtype=float)
+    own = along[(along >= lo) & (along <= hi)]
+    for a, b in pairwise(own):
+        if np.sum((skipped > a+near) & (skipped < b-near)) >= least:
+            spans.append([float(a), float(b)])
+    spans.append([hi, total])
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([float(a), float(b)])
+    return [s for s in merged if s[1]-s[0] >= shortest]
 
 
 def section_stops(trip_stops, row):
@@ -477,7 +601,9 @@ def build(processed, osm_path, output, classify_only=False, approved_families=No
     output.mkdir(parents=True, exist_ok=True)
     routes = pd.read_csv(processed / "route_directions.csv", dtype=str, keep_default_na=False)
     stops = pd.read_csv(processed / "route_stops.csv", dtype=str, keep_default_na=False)
-    routes = classify_routes(routes, stops, city)
+    coordinates = {(f["properties"]["route_id"], f["properties"]["direction_id"]): f["geometry"]["coordinates"]
+                   for f in json.loads((processed / "route_shapes.geojson").read_text(encoding="utf-8"))["features"]}
+    routes = classify_routes(routes, stops, city, coordinates)
     routes.to_csv(output / "classified_routes.csv", index=False, encoding="utf-8-sig")
     urban = routes[routes["kind"] == "urban"]
     if urban.empty:
