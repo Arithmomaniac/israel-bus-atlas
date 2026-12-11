@@ -33,7 +33,8 @@ class City:
     or outside them, is a highway junction at the city's edge: it does not count towards a route's
     stops in the city, so a route calling only at such junctions passes the city by."""
     boundary: int = 0
-    """The OpenStreetMap relation of the city's municipal boundary, for finding a rider on the map."""
+    """The OpenStreetMap relation of the city's municipal boundary, for finding a rider on the map and
+    for which stops count (see ``edge``); with none, no stop is an edge junction."""
 
     def contains(self, city, stop_name):
         return city == self.he or city in self.areas or stop_name in self.stops
