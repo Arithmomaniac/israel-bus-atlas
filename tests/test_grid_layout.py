@@ -2,16 +2,21 @@ import os
 import subprocess
 import sys
 import unittest
+from itertools import pairwise, permutations
 from pathlib import Path
 from unittest.mock import patch
 
+import networkx as nx
 import numpy as np
+from scipy.spatial import Delaunay
 
 from scripts.grid_layout import (
     SPACING,
     Grid,
     Router,
     _open_crossings,
+    faces,
+    minimum_cycle_basis,
     octilinear,
     octilinear_share,
     shoelace,
@@ -193,6 +198,83 @@ print([(ring, round(enclosed), round(perimeter)) for ring, enclosed, perimeter i
                                cwd=Path(__file__).parents[1], env={**os.environ, "PYTHONHASHSEED": seed}).stdout
                 for seed in ("0", "1", "2", "3", "4", "5")}
         self.assertEqual(len(runs), 1, runs)
+
+    def test_minimum_cycle_basis_is_the_networkx_one(self):
+        rng = np.random.default_rng(1)
+        G = nx.Graph()
+        # Two street networks with blocks of every size and shape.
+        for part in range(2):
+            P = rng.uniform(0, 1000, (40, 2))
+            for a, b in {tuple(sorted((int(t[i]), int(t[i-1])))) for t in Delaunay(P).simplices for i in range(3)}:
+                if rng.random() < .7:
+                    G.add_edge((part, a), (part, b), weight=float(np.hypot(*(P[a]-P[b]))))
+        # Jobs as faces() joins them, each a node between its ends, several running between the same two.
+        for k in range(30):
+            a, b = rng.choice(8, 2, replace=False)
+            w = float(rng.uniform(100, 500))
+            G.add_edge((2, int(a)), (3, k), weight=w)
+            G.add_edge((3, k), (2, int(b)), weight=w)
+        # And a street with no loop.
+        nx.add_path(G, [(4, i) for i in range(5)], weight=1.)
+        self.assertEqual(minimum_cycle_basis(G), nx.minimum_cycle_basis(G, weight="weight"))
+        self.assertEqual(minimum_cycle_basis(nx.Graph()), [])
+
+    def test_minimum_cycle_basis_is_the_networkx_one_whatever_order_the_edges_come_in(self):
+        for edges in (
+                # Three roads of one length between two junctions: any two of their three loops would do.
+                [(0, 2, 1.), (2, 1, 1.), (0, 3, 1.), (3, 1, 1.), (0, 4, 1.), (4, 1, 1.)],
+                # A road from 0 to 1 all but as long as the way round by 2.
+                [(0, 3, 1.), (3, 1, 5.), (0, 2, 1.), (0, 1, 2.0000000000000004), (2, 1, 1.)],
+                # A spur so short that going out and back adds nothing to a loop.
+                [(3, 0, 4e-16), (0, 1, 1.), (1, 2, 2.), (2, 0, 2.)],
+                # A road of no length, and three.
+                [(2, 1, 1.), (1, 0, 0.), (0, 3, 1.), (3, 2, 1.)],
+                [(0, 1, 0.), (1, 2, 0.), (2, 0, 0.)],
+                # A node named as NetworkX names the copy of another.
+                [((0, 1), 2, .5), (0, (0, 1), .5), (2, 0, .5)],
+                # Weights NetworkX adds in single precision, and none at all.
+                [(0, 3, np.float32(.7)), (2, 1, np.float32(.4)), (0, 1, np.float32(1.8)), (3, 1, np.float32(.2)),
+                 (0, 2, np.float32(.5))],
+                [(0, 1), (1, 2), (2, 3), (3, 0)]):
+            for order in permutations(edges):
+                G = nx.Graph()
+                for u, v, *w in order:
+                    G.add_edge(u, v, **({"weight": w[0]} if w else {}))
+                with np.errstate(all="raise"):
+                    self.assertEqual(minimum_cycle_basis(G), nx.minimum_cycle_basis(G, weight="weight"), order)
+
+    def test_the_diagram_is_the_one_the_networkx_cycle_basis_gives(self):
+        # Routes parting and rejoining across a street grid whose blocks all differ, making six loops.
+        corner = {(i, j): (600.*i+37*(i*j % 3), 550.*j-29*((i+2*j) % 3)) for i in range(4) for j in range(4)}
+
+        def route(*corners):
+            P, steps = np.array([corner[c] for c in corners]), np.linspace(0, 1, 30, endpoint=False)[:, None]
+            return [tuple(p) for a, b in pairwise(P) for p in a+(b-a)*steps]+[tuple(P[-1])]
+
+        paths = {("A", "t"): route((0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (3, 2), (3, 3)),
+                 ("B", "t"): route((0, 0), (0, 1), (0, 2), (0, 3), (1, 3), (2, 3), (3, 3)),
+                 ("C", "t"): route((0, 0), (1, 0), (1, 1), (1, 2), (1, 3), (2, 3), (3, 3)),
+                 ("D", "t"): route((0, 1), (1, 1), (2, 1), (3, 1)),
+                 ("E", "t"): route((2, 0), (2, 1), (2, 2), (3, 2))}
+        net = Network(line_graph(paths, {k[0]: 0 for k in paths})[0])
+
+        def draw(basis):
+            rings = []
+
+            def recorded(jobs, base, smallest=1e4):
+                rings.append(faces(jobs, base, smallest))
+                return rings[-1]
+
+            with (patch("scripts.grid_layout.minimum_cycle_basis", side_effect=basis),
+                  patch("scripts.grid_layout.faces", side_effect=recorded)):
+                X, _ = octilinear(net, net.raw)
+            return X, rings
+
+        X, rings = draw(minimum_cycle_basis)
+        expected, expected_rings = draw(lambda G: nx.minimum_cycle_basis(G, weight="weight"))
+        self.assertGreaterEqual(min(map(len, expected_rings)), 6)
+        self.assertEqual(rings, expected_rings)
+        np.testing.assert_array_equal(X, expected)
 
 if __name__ == "__main__":
     unittest.main()

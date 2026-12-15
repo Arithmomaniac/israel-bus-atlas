@@ -12,6 +12,8 @@ CTA 'L' diagram, lines are evenly spaced: junctions close together are pulled ap
 runs between them keep their length only roughly.
 """
 
+from itertools import pairwise
+
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from scipy.sparse import csr_matrix, diags
@@ -647,7 +649,7 @@ def faces(jobs, base, smallest=1e4):
         G.add_edge((0, a), (1, k), weight=w)
         G.add_edge((1, k), (0, b), weight=w)
     rings = []
-    for cycle in nx.minimum_cycle_basis(G, weight="weight"):
+    for cycle in minimum_cycle_basis(G):
         H = G.subgraph(cycle)
         if any(d != 2 for _, d in H.degree()):
             continue
@@ -660,6 +662,78 @@ def faces(jobs, base, smallest=1e4):
         if enclosed >= smallest:
             rings.append((ring, enclosed, float(np.linalg.norm(np.diff(course, axis=0), axis=1).sum())))
     return rings
+
+
+def minimum_cycle_basis(G):
+    """``networkx.minimum_cycle_basis(G, weight="weight")``, the same cycles in the same order, each
+    listed from the same node, in a fraction of the time; ``faces`` measures each loop from a node
+    that depends on how it is listed, so any other listing could change the diagram.
+
+    These are NetworkX's own steps (de Pina 1995): for each vector orthogonal to the cycles found so
+    far, the lightest cycle not orthogonal to it is found in a graph with two copies of each node, as
+    the shortest path from the first node nearest its own copy. NetworkX measures each node's path in
+    turn, which takes nearly all its time. Here SciPy measures them together: from the ends of the
+    vector's edges, which every such cycle passes, and then from every node, only as far as the
+    shortest of those. Both libraries add the same floats along the same paths, so the lengths, the
+    node and the cycle are NetworkX's. Graphs with self-loops, with weights that are not floats, or
+    with a node ``(u, 1)`` beside a node ``u``, which NetworkX would take for ``u``'s copy, go to
+    NetworkX."""
+    import networkx as nx
+    if (G.is_directed() or G.is_multigraph() or nx.number_of_selfloops(G) or any((u, 1) in G for u in G) or
+            not all(isinstance(w, float) and 0 <= w < np.inf for _, _, w in G.edges(data="weight", default=1))):
+        return nx.minimum_cycle_basis(G, weight="weight")
+    cycles = []
+    for component in nx.connected_components(G):
+        H = G.subgraph(component)
+        tree = list(nx.minimum_spanning_edges(H, weight=None, data=False))
+        chords = H.edges - tree - {(v, u) for u, v in tree}
+        if not chords:
+            continue
+        nodes, links = list(H), list(H.edges(data="weight"))
+        index = {node: i for i, node in enumerate(nodes)}
+        bit = {}
+        for k, (u, v, _) in enumerate(links):
+            bit[u, v] = bit[v, u] = 1 << k
+        n = len(nodes)
+        a, b = (np.array([index[link[i]] for link in links]) for i in (0, 1))
+        w = np.array([link[2] for link in links])
+        orth = [bit[e] for e in chords]
+        while orth:
+            base = orth.pop()
+            # Node i's copy is i+n; an edge in base joins each end to the other's copy.
+            crossed = np.array([base >> k & 1 for k in range(len(links))], dtype=bool)
+            A = csr_matrix((np.r_[w, w], (np.r_[a, a+n], np.r_[b+n*crossed, b+n*~crossed])), shape=(2*n, 2*n))
+            ends = np.unique(np.r_[a[crossed], b[crossed]])
+            bound = dijkstra(A, directed=False, indices=ends)[np.arange(len(ends)), ends+n].min()
+            lift = dijkstra(A, directed=False, indices=np.arange(n), limit=bound)
+            start = nodes[int(np.argmin(lift[np.arange(n), np.arange(n)+n]))]
+            Gi = nx.Graph()
+            Gi.add_edges_from((x, y, {"Gi_weight": wt}) for u, v, wt in links for x, y in (
+                ((u, (v, 1)), ((u, 1), v)) if bit[u, v] & base else ((u, v), ((u, 1), (v, 1)))))
+            path = [x if x in H else x[0] for x in nx.shortest_path(Gi, start, (start, 1), weight="Gi_weight")]
+            # As NetworkX does: edges the path takes twice cancel, and the rest keep their first place.
+            edges, odd = list(pairwise(path)), set()
+            for e in edges:
+                if e in odd:
+                    odd.remove(e)
+                elif e[::-1] in odd:
+                    odd.remove(e[::-1])
+                else:
+                    odd.add(e)
+            kept = []
+            for e in edges:
+                if e in odd:
+                    kept.append(e)
+                    odd.remove(e)
+                elif e[::-1] in odd:
+                    kept.append(e[::-1])
+                    odd.remove(e[::-1])
+            cycles.append([v for _, v in kept])
+            cycle = 0
+            for e in kept:
+                cycle |= bit[e]
+            orth = [o ^ base if (cycle & o).bit_count() % 2 else o for o in orth]
+    return cycles
 
 
 def shoelace(P):
