@@ -2,7 +2,9 @@ import base64
 import unittest
 
 import numpy as np
+from shapely.geometry import LineString, Point
 
+from scripts.choose_alignment import bends
 from scripts.map_layout import line_graph
 from scripts.network_layout import (GAP, HEAD, OVERVIEW_GAP, OVERVIEW_STROKE, STROKE, Network, Pegs, attach,
                                     build_layout, city_chains, fit_field, layout_network)
@@ -202,6 +204,46 @@ class NetworkLayoutTests(unittest.TestCase):
         self.assertEqual((presets["nyc"]["enlarge"], presets["nyc"]["grid"]), (1., False))
         self.assertEqual(presets["chicago"]["reduction"], grid["reductions"][order.index((1., .5))])
         self.assertGreater(min(grid["octilinear"]), .9)
+
+    def test_the_best_alignment_routes_the_grid_on_the_turned_map_and_turns_everything_with_it(self):
+        # A block 20° clockwise of upright, crossed by two streets: turned 20° anticlockwise, it
+        # stands upright on the grid with fewer bends, and the land, stops and frame turn with it.
+        t, centre = np.radians(-20), np.array([1300., 900.])
+        turn = lambda x, y: tuple(centre+[x*np.cos(t)+y*np.sin(t), -x*np.sin(t)+y*np.cos(t)])
+
+        def street(*corners):
+            points = [turn(*c) for c in corners]
+            out = [points[0]]
+            for a, b in zip(points, points[1:]):
+                out.extend(map(tuple, np.linspace(a, b, int(np.hypot(*np.subtract(b, a))//10)+1)[1:]))
+            return out
+        block = [(-500, -400), (500, -400), (500, 400), (-500, 400), (-500, -400)]
+        paths = {("A", "t"): street(*block), ("B", "t"): street((-900, 0), (900, 0)),
+                 ("C", "t"): street((0, -700), (0, 700))}
+        edges, trips = line_graph(paths, {"A": 0, "B": 1, "C": 2})
+        net = Network(edges)
+        stops = np.vstack([np.asarray(p)[::20] for p in paths.values()])
+        layout, report = build_layout(edges, trips, (0, 0, 2600, 1800), stops, [range(len(edges))]*len(stops),
+                                      strengths=(0.,), enlargements=(0.,), align=20.)
+        grid = layout["grid"]
+        aligned = grid["aligned"]
+        self.assertEqual(aligned["angle"], 20.)
+        self.assertEqual([len(aligned[k]) for k in ("levels", "reductions", "octilinear", "failed")], [1]*4)
+        self.assertEqual([r.get("align") for r in report], [None, None, 20.])
+        quarters = lambda level, key: np.frombuffer(base64.b64decode(level[key]), "<i2").reshape(-1, 2)/4
+        drawn = lambda level: net.raw+quarters(level, "vertices")
+        lines = [[ids.tolist(), groups] for ids, groups in zip(net.edges, net.groups)]
+        self.assertLess(bends(lines, drawn(aligned["levels"][0])), .8*bends(lines, drawn(grid["levels"][0])))
+        self.assertEqual(aligned["failed"][0], 0)
+        # The background turns as a whole about the middle: a frame corner moves as far as a turn
+        # of 20° takes it, and the stops stay on their lines.
+        field = aligned["levels"][0]["field"]
+        offsets = np.frombuffer(base64.b64decode(field["offsets"]), "<i2").reshape(field["ny"], field["nx"], 2)/4
+        self.assertAlmostEqual(np.linalg.norm(offsets[0, 0]), 2*np.hypot(*centre)*np.sin(np.radians(10)), delta=1)
+        placed = stops+quarters(aligned["levels"][0], "stops")
+        X = drawn(aligned["levels"][0])
+        along = [LineString(X[ids]) for ids in net.edges]
+        self.assertLess(max(min(line.distance(Point(p)) for line in along) for p in placed), 30)
 
     def test_background_field_follows_the_lines_and_keeps_the_frame(self):
         src = np.column_stack((np.arange(300., 901., 10.), np.full(61, 500.)))

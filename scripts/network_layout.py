@@ -570,7 +570,7 @@ def _quarters(values, dtype):
 
 
 def build_layout(edges, trips, bounds, stops, stop_edges, pegs=None, ends=None, skip=(), strengths=STRENGTHS,
-                 enlargements=ENLARGEMENTS, grid=True):
+                 enlargements=ENLARGEMENTS, grid=True, align=0.):
     """Positions for the browser over a matrix of layouts, one per enlargement and straightening
     strength, which it blends bilinearly; with ``grid``, each of them also routed on an octilinear
     grid (``grid_layout``), which it shows one at a time.
@@ -588,7 +588,9 @@ def build_layout(edges, trips, bounds, stops, stop_edges, pegs=None, ends=None, 
     levels, in the same order, go in ``layout["grid"]`` with their bend-excess reduction, octilinear
     share and edges left off the grid. The presets are the actual geography, the NYC map, at full
     enlargement and the strength calibrated to its target reduction, and with ``grid`` the Chicago
-    diagram, routed from half strength at full enlargement.
+    diagram, routed from half strength at full enlargement. With ``grid`` and ``align``, the grid
+    levels are also routed with the map turned anticlockwise by ``align`` degrees, its best alignment,
+    in ``layout["grid"]["aligned"]``; their report entries carry ``align``.
     """
     net = Network(edges)
     stops = np.asarray(stops, dtype=float)
@@ -648,8 +650,9 @@ def build_layout(edges, trips, bounds, stops, stop_edges, pegs=None, ends=None, 
     solved = layout_network(city, bounds, runs, strengths, stops, enlargements)
     cap = np.where(ends, 0., 30.) if ends is not None else 30.
 
-    def place(solution, warp):
-        """All the vertices, the browser's level and its fit, for the city's lines at ``solution``."""
+    def place(solution, warp, turn=None):
+        """All the vertices, the browser's level and its fit, for the city's lines at ``solution``;
+        with ``turn``, the level is shown turned by it."""
         X = net.raw.copy()
         if roads is not None:
             X[out] = roads.place(solution, warp)
@@ -660,11 +663,17 @@ def build_layout(edges, trips, bounds, stops, stop_edges, pegs=None, ends=None, 
         on = ~np.isnan(placed[:, 0])
         field = fit_field(bounds, np.vstack((net.raw, stops[on])), np.vstack((X, placed[on])), warp, FIELD_STEP)
         placed[~on] = field.warp(stops[~on])
-        level = {"vertices": _quarters(X-net.raw, "<i2"), "stops": _quarters(placed-stops, "<i2"), "field": field.pack()}
         fit = {"background": float(np.percentile(np.linalg.norm(field.warp(net.raw)-X, axis=1), 95)),
                "moved": [float(np.percentile(np.linalg.norm(X-net.raw, axis=1), q)) for q in (50, 95, 100)]}
+        pegs_at = pegged.place(X, field.warp) if pegged is not None else None
+        if turn is not None:
+            # A bilinear field turned stays bilinear, so turning its nodes turns it exactly.
+            field.delta = turn(field.nodes+field.delta)-field.nodes
+            X, placed = turn(X), turn(placed)
+            pegs_at = turn(pegs_at) if pegs_at is not None else None
+        level = {"vertices": _quarters(X-net.raw, "<i2"), "stops": _quarters(placed-stops, "<i2"), "field": field.pack()}
         if pegged is not None:
-            level["pegs"] = _quarters(pegged.place(X, field.warp)-pegged.points, "<i2")
+            level["pegs"] = _quarters(pegs_at-pegged.points, "<i2")
             fit["pegged"] = int(pegged.anchored.sum())
         return X, level, fit
 
@@ -702,6 +711,25 @@ def build_layout(edges, trips, bounds, stops, stop_edges, pegs=None, ends=None, 
         chicago = len(strengths)*(len(enlargements)-1)+int(.5*(len(strengths)-1)+.5)
         presets["chicago"] = {"straight": .5, "enlarge": 1., "grid": True,
                               "reduction": variants["reductions"][chicago]}
+        if align:
+            # The best alignment: each grid level routed with the map turned anticlockwise by ``align``
+            # degrees about its middle, and shown turned, so lines and land, stops, streets and labels
+            # all turn with it.
+            t = np.radians(align)
+            centre = np.array([(bounds[0]+bounds[2])/2, (bounds[1]+bounds[3])/2])
+            rotate = lambda P, s=1: (np.asarray(P, dtype=float)-centre)@np.array(
+                [[np.cos(t), -s*np.sin(t)], [s*np.sin(t), np.cos(t)]])+centre
+            aligned = {"angle": float(align), "levels": [], "reductions": [], "octilinear": [], "failed": []}
+            for (solution, warp), plain in zip(bases, report[:len(bases)]):
+                diagram, failed = octilinear(city, rotate(solution), trips=runs)
+                X, level, fit = place(rotate(diagram, -1), warp, turn=rotate)
+                aligned["levels"].append(level)
+                aligned["reductions"].append(reduction(X))
+                aligned["octilinear"].append(octilinear_share(city, diagram))
+                aligned["failed"].append(failed)
+                report.append(dict(plain, grid=True, align=float(align), **fit,
+                                   octilinear=aligned["octilinear"][-1], failed=failed))
+            variants["aligned"] = aligned
     if pegged is not None:
         layout["pegs"] = _quarters(pegged.points, "<i4")
     return layout, report

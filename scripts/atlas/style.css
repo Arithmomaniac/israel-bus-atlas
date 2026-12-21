@@ -140,9 +140,10 @@ summary {font-weight:650}
 #layout input {accent-color:var(--cp-accent)}
 #layout input[type=range] {padding:0}
 #layout input[type=range]:disabled {opacity:.45}
-#layout #grid-pick {display:flex; align-items:center; gap:6px}
-#layout #grid-pick[hidden] {display:none}
-#grid-pick input {width:auto; margin:0}
+#layout #grid-pick,#layout #align-pick {display:flex; align-items:center; gap:6px}
+#layout #grid-pick[hidden],#layout #align-pick[hidden] {display:none}
+#grid-pick input,#align-pick input {width:auto; margin:0}
+#align-pick small {color:var(--cp-text-muted)}
 #layout-value {color:var(--cp-text-muted)}
 .keyrow {display:flex; align-items:center; gap:7px; margin:5px 0}
 .sample {display:inline-block; width:24px; border-top:2px dashed var(--cp-text-muted)}
@@ -231,6 +232,7 @@ summary {font-weight:650}
 #viewlevel {display:block; font-size:11px; color:var(--cp-text-muted)}
 #north {right:16px; top:10px; text-align:center; font-size:21px; font-weight:750; pointer-events:none}
 #north small {display:block; font:700 10px/1 Consolas,monospace}
+#north span {display:inline-block}
 #tools {bottom:14px; left:50%; transform:translateX(-50%); display:flex; background:var(--cp-surface); border:1px solid var(--cp-border-strong); border-radius:10px; overflow:hidden}
 #tools button {min-width:40px; min-height:36px; padding:5px; border:0; border-radius:0; font-size:18px}
 #tools #locate {font-size:16px; padding-inline:10px; border-inline-end:1px solid var(--cp-border); white-space:nowrap}
@@ -281,8 +283,8 @@ footer a {color:inherit}
   .pane {padding:12px 14px 20px}
   input[type=search],select {min-height:44px}
   #layout input[type=range] {height:44px}
-  #grid-pick {min-height:44px}
-  #grid-pick input {min-width:24px; min-height:24px}
+  #grid-pick,#align-pick {min-height:44px}
+  #grid-pick input,#align-pick input {min-width:24px; min-height:24px}
   .route-entry {min-height:44px}
   .route-item input {width:22px; height:22px; margin:0 8px 0 4px}
   .all-routes input {width:22px; height:22px; margin:0 8px 0 4px}

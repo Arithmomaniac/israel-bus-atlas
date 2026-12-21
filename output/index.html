@@ -154,9 +154,10 @@ summary {font-weight:650}
 #layout input {accent-color:var(--cp-accent)}
 #layout input[type=range] {padding:0}
 #layout input[type=range]:disabled {opacity:.45}
-#layout #grid-pick {display:flex; align-items:center; gap:6px}
-#layout #grid-pick[hidden] {display:none}
-#grid-pick input {width:auto; margin:0}
+#layout #grid-pick,#layout #align-pick {display:flex; align-items:center; gap:6px}
+#layout #grid-pick[hidden],#layout #align-pick[hidden] {display:none}
+#grid-pick input,#align-pick input {width:auto; margin:0}
+#align-pick small {color:var(--cp-text-muted)}
 #layout-value {color:var(--cp-text-muted)}
 .keyrow {display:flex; align-items:center; gap:7px; margin:5px 0}
 .sample {display:inline-block; width:24px; border-top:2px dashed var(--cp-text-muted)}
@@ -245,6 +246,7 @@ summary {font-weight:650}
 #viewlevel {display:block; font-size:11px; color:var(--cp-text-muted)}
 #north {right:16px; top:10px; text-align:center; font-size:21px; font-weight:750; pointer-events:none}
 #north small {display:block; font:700 10px/1 Consolas,monospace}
+#north span {display:inline-block}
 #tools {bottom:14px; left:50%; transform:translateX(-50%); display:flex; background:var(--cp-surface); border:1px solid var(--cp-border-strong); border-radius:10px; overflow:hidden}
 #tools button {min-width:40px; min-height:36px; padding:5px; border:0; border-radius:0; font-size:18px}
 #tools #locate {font-size:16px; padding-inline:10px; border-inline-end:1px solid var(--cp-border); white-space:nowrap}
@@ -295,8 +297,8 @@ footer a {color:inherit}
   .pane {padding:12px 14px 20px}
   input[type=search],select {min-height:44px}
   #layout input[type=range] {height:44px}
-  #grid-pick {min-height:44px}
-  #grid-pick input {min-width:24px; min-height:24px}
+  #grid-pick,#align-pick {min-height:44px}
+  #grid-pick input,#align-pick input {min-width:24px; min-height:24px}
   .route-entry {min-height:44px}
   .route-item input {width:22px; height:22px; margin:0 8px 0 4px}
   .all-routes input {width:22px; height:22px; margin:0 8px 0 4px}
@@ -361,7 +363,7 @@ footer a {color:inherit}
     <ul class="styles">
       <li><b>גאוגרפיה מקורית · Actual geography</b> — streets and lines where they are, to scale.</li>
       <li><b>ניו יורק · NYC-style</b> — corridors straightened and busy neighbourhoods enlarged, still recognisable.</li>
-      <li><b>שיקגו · Chicago-style</b> — a diagram on 45° angles, easiest to read, least like the street map.</li>
+      <li><b>שיקגו · Chicago-style</b> — a diagram on 45° angles, easiest to read, least like the street map. Where a city's lines fit the grid better turned, <i>Best alignment</i> turns it, as the New York subway map tilts Manhattan.</li>
     </ul>
     <p class="hint">Pick a style from the menu at the top, or fine-tune it here; any change gives a custom style, kept in the link.</p>
     <div id="layout">
@@ -370,7 +372,8 @@ footer a {color:inherit}
       <label for="enlarge">הגדלת שכונות · Neighbourhood enlargement</label>
       <input id="enlarge" type="range" min="0" max="1000" step="1">
       <label id="grid-pick"><input id="grid" type="checkbox">רשת זוויתית · Octilinear grid</label>
-      <output id="layout-value" for="bend enlarge grid"></output>
+      <label id="align-pick" hidden><input id="align" type="checkbox">יישור מיטבי · Best alignment<small id="align-angle"></small></label>
+      <output id="layout-value" for="bend enlarge grid align"></output>
     </div>
     <h2>קווים מלאים <small>Lines in full</small></h2>
     <p class="hint">A line is drawn in full between the first and last stops where it serves the city, and pale elsewhere: beyond them, and where it passes three or more stops that other routes serve on its road without stopping.</p>
@@ -406,7 +409,7 @@ footer a {color:inherit}
 <section id="map-panel" aria-label="Interactive network map">
   <div class="map-heading"><span class="eyebrow">מפת הרשת　/　NETWORK</span><span id="viewlevel"></span></div>
   <button id="key-entry" aria-controls="guide">? מקרא · Key</button>
-  <div id="north" aria-label="Approximate north">↑<small>≈ N</small></div>
+  <div id="north" aria-label="Approximate north"><span>↑</span><small>≈ N</small></div>
   <div id="locate-status" role="status" hidden><p></p><button class="dismiss" aria-label="Dismiss location">×</button></div>
   <div id="tools" aria-label="Map controls"><button id="locate" disabled aria-label="Find my location" title="Loading the map…">◎<span> Find me</span></button><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
   <div id="scale"><span></span><small></small></div>
@@ -1276,7 +1279,7 @@ function startAtlas(D, options={}) {
   const locationPoint=(x,y,sources)=>Object.assign(point(x,y),{locationSources:sources});
   // The layout shown: blended levels, as weighted offsets into a point, or one grid level. With
   // neither straightening nor enlargement, the lines are at their true positions, drawn to scale.
-  const view={straight:0,enlarge:0,grid:false};
+  const view={straight:0,enlarge:0,grid:false,align:false};
   let corners=[[4,1]], gridLevel=null, gridData=null, trueScale=false;
   const axis=(t,n)=>{
     const s=t*(n-1), k=Math.max(0,Math.min(n-2,Math.floor(s)));
@@ -1471,7 +1474,8 @@ function startAtlas(D, options={}) {
       return at;
     };
     const from=camera.w && landmarks();
-    gridLevel=view.grid&&gridData?gridData.levels[gridIndex()]:null;
+    const gridSet=view.grid&&gridData?(view.align&&gridData.aligned||gridData):null;
+    gridLevel=gridSet?gridSet.levels[gridIndex()]:null;
     corners=[];
     for(const [j,g] of axis(view.enlarge,E)) for(const [k,f] of axis(view.straight,S))
       if(g*f>1e-9) corners.push([4+2*(j*S+k),g*f]);
@@ -1531,19 +1535,25 @@ function startAtlas(D, options={}) {
     }
     for(const {el,p} of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
     const g=gridLevel&&gridIndex();
-    const pct=Math.round(100*(gridLevel?gridData.reductions[g]:
+    const pct=Math.round(100*(gridLevel?gridSet.reductions[g]:
       interp(layout.reductions.map(row=>interp(row,view.straight)),view.enlarge)));
     $("layout-value").textContent=(!layout.sample?"No reference corridors in this extract":
       `${Math.abs(pct)}% ${pct<0?"more":"less"} excess length than geography · median of ${layout.sample} local bus corridors`)+
-      (gridLevel?` · ${Math.round(100*gridData.octilinear[g])}% of line length on the grid`+
-        (gridData.failed[g]?`, ${gridData.failed[g]} edges off it`:""):"");
+      (gridLevel?` · ${Math.round(100*gridSet.octilinear[g])}% of line length on the grid`+
+        (gridSet.failed[g]?`, ${gridSet.failed[g]} edges off it`:""):"");
     $("north").lastElementChild.textContent=trueScale?"N":"≈ N";
+    // A turned map turns its north with it.
+    $("north").firstElementChild.style.transform=gridSet?.angle?`rotate(${-gridSet.angle}deg)`:"";
     schedule();
   }
   // The controls show the view: a preset sets all three, and any other setting is custom. With
   // the grid on, the sliders step between its layouts.
   let gridOffered=Boolean(options.grid&&presets.chicago);
   $("grid-pick").hidden=!gridOffered;
+  // Where turning the diagram fits its lines to the grid better, it may be turned: grid only.
+  const alignBox=$("align");
+  let alignOffered=Boolean(gridOffered&&options.align);
+  if(alignOffered) $("align-angle").textContent=` · ${Math.abs(options.align)}° ${options.align>0?"↺":"↻"}`;
   for(const option of [...picker.options]) if(option.value!=="custom" && !presets[option.value]) option.remove();
   const preset=()=>Object.keys(presets).find(name=>{
     const p=presets[name];
@@ -1564,6 +1574,9 @@ function startAtlas(D, options={}) {
       input.value=Math.round(view[key]*1000);
     }
     gridBox.checked=view.grid;
+    view.align=view.align&&alignOffered;
+    $("align-pick").hidden=!(alignOffered&&view.grid);
+    alignBox.checked=view.align;
     const name=preset();
     picker.querySelector('[value="custom"]').hidden=Boolean(name);
     picker.value=name||"custom";
@@ -1580,7 +1593,10 @@ function startAtlas(D, options={}) {
   function loadGrid() {
     if(window.atlasGrid) {
       const g=window.atlasGrid;
-      gridData={...g,levels:g.levels.map(readLevel)};
+      gridData={...g,levels:g.levels.map(readLevel),
+        aligned:g.aligned&&{...g.aligned,levels:g.aligned.levels.map(readLevel)}};
+      // A grid built without the turn the page expects offers none.
+      if(!gridData.aligned) alignOffered=false;
       svg.style.visibility="";
       return;
     }
@@ -1609,15 +1625,17 @@ function startAtlas(D, options={}) {
   // The layout is kept in the query, after the city: a preset by name, any other by its settings.
   function rememberLayout(how="replaceState") {
     const q=new URLSearchParams(location.search), name=preset();
-    for(const key of ["s","e","grid"]) q.delete(key);
+    for(const key of ["s","e","grid","align"]) q.delete(key);
     if(name) q.set("style",name);
     else {q.delete("style");q.set("s",view.straight);q.set("e",view.enlarge);if(view.grid)q.set("grid","1");}
+    if(view.grid&&view.align) q.set("align","1");
     history[how](null,"","?"+q+location.hash);
   }
   bend.oninput=()=>setView({straight:bend.value/1000});
   enlarge.oninput=()=>setView({enlarge:enlarge.value/1000});
   bend.onchange=enlarge.onchange=()=>rememberLayout();
   gridBox.onchange=()=>{setView({grid:gridBox.checked});rememberLayout();};
+  alignBox.onchange=()=>{setView({align:alignBox.checked});rememberLayout();};
   picker.onchange=()=>{
     if(!presets[picker.value]) return;
     const {straight,enlarge,grid}=presets[picker.value];
@@ -1629,7 +1647,7 @@ function startAtlas(D, options={}) {
       {straight:number("s"),enlarge:number("e"),grid:q.get("grid")==="1"} : presets[options.preset]||presets.nyc);
     // A shared link to a grid layout waits for the grid rather than showing another layout first.
     if(grid&&gridOffered&&!window.atlasGrid) svg.style.visibility="hidden";
-    setView({straight,enlarge,grid},true);
+    setView({straight,enlarge,grid,align:q.get("align")==="1"},true);
   }
   recallLayout(new URLSearchParams(location.search));
   // Which stops draw a line in full, and whether the routes making few stops in the city are shown,
@@ -2847,7 +2865,7 @@ function startAtlas(D, options={}) {
   $("style").append(Object.assign(new Option("מותאם · Custom","custom"),{hidden:true}));
   $("city").onchange=()=>{
     const now=new URLSearchParams(location.search), q=new URLSearchParams({city:$("city").value});
-    for(const key of ["style","s","e","grid","stops"]) if(now.has(key)) q.set(key,now.get(key));
+    for(const key of ["style","s","e","grid","align","stops"]) if(now.has(key)) q.set(key,now.get(key));
     location.search="?"+q;
   };
   document.title=`${city.he} · ${city.en} bus atlas`;
@@ -2858,7 +2876,7 @@ function startAtlas(D, options={}) {
     const page=window.atlasPage;
     document.head.append(Object.assign(document.createElement("style"),{textContent:page.css}));
     $("map-panel").insertAdjacentHTML("afterbegin",page.svg);
-    startAtlas(page.data,{grid:maps.grid,preset:config.preset});
+    startAtlas(page.data,{grid:maps.grid,align:maps.align||0,preset:config.preset});
   };
   data.onerror=()=>{
     const note=Object.assign(document.createElement("p"),{className:"missing"});

@@ -51,7 +51,7 @@
     <ul class="styles">
       <li><b>גאוגרפיה מקורית · Actual geography</b> — streets and lines where they are, to scale.</li>
       <li><b>ניו יורק · NYC-style</b> — corridors straightened and busy neighbourhoods enlarged, still recognisable.</li>
-      <li><b>שיקגו · Chicago-style</b> — a diagram on 45° angles, easiest to read, least like the street map.</li>
+      <li><b>שיקגו · Chicago-style</b> — a diagram on 45° angles, easiest to read, least like the street map. Where a city's lines fit the grid better turned, <i>Best alignment</i> turns it, as the New York subway map tilts Manhattan.</li>
     </ul>
     <p class="hint">Pick a style from the menu at the top, or fine-tune it here; any change gives a custom style, kept in the link.</p>
     <div id="layout">
@@ -60,7 +60,8 @@
       <label for="enlarge">הגדלת שכונות · Neighbourhood enlargement</label>
       <input id="enlarge" type="range" min="0" max="1000" step="1">
       <label id="grid-pick"><input id="grid" type="checkbox">רשת זוויתית · Octilinear grid</label>
-      <output id="layout-value" for="bend enlarge grid"></output>
+      <label id="align-pick" hidden><input id="align" type="checkbox">יישור מיטבי · Best alignment<small id="align-angle"></small></label>
+      <output id="layout-value" for="bend enlarge grid align"></output>
     </div>
     <h2>קווים מלאים <small>Lines in full</small></h2>
     <p class="hint">A line is drawn in full between the first and last stops where it serves the city, and pale elsewhere: beyond them, and where it passes three or more stops that other routes serve on its road without stopping.</p>
@@ -96,7 +97,7 @@
 <section id="map-panel" aria-label="Interactive network map">
   <div class="map-heading"><span class="eyebrow">מפת הרשת　/　NETWORK</span><span id="viewlevel"></span></div>
   <button id="key-entry" aria-controls="guide">? מקרא · Key</button>
-  <div id="north" aria-label="Approximate north">↑<small>≈ N</small></div>
+  <div id="north" aria-label="Approximate north"><span>↑</span><small>≈ N</small></div>
   <div id="locate-status" role="status" hidden><p></p><button class="dismiss" aria-label="Dismiss location">×</button></div>
   <div id="tools" aria-label="Map controls"><button id="locate" disabled aria-label="Find my location" title="Loading the map…">◎<span> Find me</span></button><button id="out" aria-label="Zoom out">−</button><button id="fit" aria-label="Fit network">Fit</button><button id="in" aria-label="Zoom in">+</button></div>
   <div id="scale"><span></span><small></small></div>

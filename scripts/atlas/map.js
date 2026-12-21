@@ -442,7 +442,7 @@ function startAtlas(D, options={}) {
   const locationPoint=(x,y,sources)=>Object.assign(point(x,y),{locationSources:sources});
   // The layout shown: blended levels, as weighted offsets into a point, or one grid level. With
   // neither straightening nor enlargement, the lines are at their true positions, drawn to scale.
-  const view={straight:0,enlarge:0,grid:false};
+  const view={straight:0,enlarge:0,grid:false,align:false};
   let corners=[[4,1]], gridLevel=null, gridData=null, trueScale=false;
   const axis=(t,n)=>{
     const s=t*(n-1), k=Math.max(0,Math.min(n-2,Math.floor(s)));
@@ -637,7 +637,8 @@ function startAtlas(D, options={}) {
       return at;
     };
     const from=camera.w && landmarks();
-    gridLevel=view.grid&&gridData?gridData.levels[gridIndex()]:null;
+    const gridSet=view.grid&&gridData?(view.align&&gridData.aligned||gridData):null;
+    gridLevel=gridSet?gridSet.levels[gridIndex()]:null;
     corners=[];
     for(const [j,g] of axis(view.enlarge,E)) for(const [k,f] of axis(view.straight,S))
       if(g*f>1e-9) corners.push([4+2*(j*S+k),g*f]);
@@ -697,19 +698,25 @@ function startAtlas(D, options={}) {
     }
     for(const {el,p} of railStations){const [x,y]=locate(p);el.setAttribute("cx",x);el.setAttribute("cy",y);}
     const g=gridLevel&&gridIndex();
-    const pct=Math.round(100*(gridLevel?gridData.reductions[g]:
+    const pct=Math.round(100*(gridLevel?gridSet.reductions[g]:
       interp(layout.reductions.map(row=>interp(row,view.straight)),view.enlarge)));
     $("layout-value").textContent=(!layout.sample?"No reference corridors in this extract":
       `${Math.abs(pct)}% ${pct<0?"more":"less"} excess length than geography · median of ${layout.sample} local bus corridors`)+
-      (gridLevel?` · ${Math.round(100*gridData.octilinear[g])}% of line length on the grid`+
-        (gridData.failed[g]?`, ${gridData.failed[g]} edges off it`:""):"");
+      (gridLevel?` · ${Math.round(100*gridSet.octilinear[g])}% of line length on the grid`+
+        (gridSet.failed[g]?`, ${gridSet.failed[g]} edges off it`:""):"");
     $("north").lastElementChild.textContent=trueScale?"N":"≈ N";
+    // A turned map turns its north with it.
+    $("north").firstElementChild.style.transform=gridSet?.angle?`rotate(${-gridSet.angle}deg)`:"";
     schedule();
   }
   // The controls show the view: a preset sets all three, and any other setting is custom. With
   // the grid on, the sliders step between its layouts.
   let gridOffered=Boolean(options.grid&&presets.chicago);
   $("grid-pick").hidden=!gridOffered;
+  // Where turning the diagram fits its lines to the grid better, it may be turned: grid only.
+  const alignBox=$("align");
+  let alignOffered=Boolean(gridOffered&&options.align);
+  if(alignOffered) $("align-angle").textContent=` · ${Math.abs(options.align)}° ${options.align>0?"↺":"↻"}`;
   for(const option of [...picker.options]) if(option.value!=="custom" && !presets[option.value]) option.remove();
   const preset=()=>Object.keys(presets).find(name=>{
     const p=presets[name];
@@ -730,6 +737,9 @@ function startAtlas(D, options={}) {
       input.value=Math.round(view[key]*1000);
     }
     gridBox.checked=view.grid;
+    view.align=view.align&&alignOffered;
+    $("align-pick").hidden=!(alignOffered&&view.grid);
+    alignBox.checked=view.align;
     const name=preset();
     picker.querySelector('[value="custom"]').hidden=Boolean(name);
     picker.value=name||"custom";
@@ -746,7 +756,10 @@ function startAtlas(D, options={}) {
   function loadGrid() {
     if(window.atlasGrid) {
       const g=window.atlasGrid;
-      gridData={...g,levels:g.levels.map(readLevel)};
+      gridData={...g,levels:g.levels.map(readLevel),
+        aligned:g.aligned&&{...g.aligned,levels:g.aligned.levels.map(readLevel)}};
+      // A grid built without the turn the page expects offers none.
+      if(!gridData.aligned) alignOffered=false;
       svg.style.visibility="";
       return;
     }
@@ -775,15 +788,17 @@ function startAtlas(D, options={}) {
   // The layout is kept in the query, after the city: a preset by name, any other by its settings.
   function rememberLayout(how="replaceState") {
     const q=new URLSearchParams(location.search), name=preset();
-    for(const key of ["s","e","grid"]) q.delete(key);
+    for(const key of ["s","e","grid","align"]) q.delete(key);
     if(name) q.set("style",name);
     else {q.delete("style");q.set("s",view.straight);q.set("e",view.enlarge);if(view.grid)q.set("grid","1");}
+    if(view.grid&&view.align) q.set("align","1");
     history[how](null,"","?"+q+location.hash);
   }
   bend.oninput=()=>setView({straight:bend.value/1000});
   enlarge.oninput=()=>setView({enlarge:enlarge.value/1000});
   bend.onchange=enlarge.onchange=()=>rememberLayout();
   gridBox.onchange=()=>{setView({grid:gridBox.checked});rememberLayout();};
+  alignBox.onchange=()=>{setView({align:alignBox.checked});rememberLayout();};
   picker.onchange=()=>{
     if(!presets[picker.value]) return;
     const {straight,enlarge,grid}=presets[picker.value];
@@ -795,7 +810,7 @@ function startAtlas(D, options={}) {
       {straight:number("s"),enlarge:number("e"),grid:q.get("grid")==="1"} : presets[options.preset]||presets.nyc);
     // A shared link to a grid layout waits for the grid rather than showing another layout first.
     if(grid&&gridOffered&&!window.atlasGrid) svg.style.visibility="hidden";
-    setView({straight,enlarge,grid},true);
+    setView({straight,enlarge,grid,align:q.get("align")==="1"},true);
   }
   recallLayout(new URLSearchParams(location.search));
   // Which stops draw a line in full, and whether the routes making few stops in the city are shown,

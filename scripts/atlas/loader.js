@@ -10,7 +10,7 @@
   $("style").append(Object.assign(new Option("מותאם · Custom","custom"),{hidden:true}));
   $("city").onchange=()=>{
     const now=new URLSearchParams(location.search), q=new URLSearchParams({city:$("city").value});
-    for(const key of ["style","s","e","grid","stops"]) if(now.has(key)) q.set(key,now.get(key));
+    for(const key of ["style","s","e","grid","align","stops"]) if(now.has(key)) q.set(key,now.get(key));
     location.search="?"+q;
   };
   document.title=`${city.he} · ${city.en} bus atlas`;
@@ -21,7 +21,7 @@
     const page=window.atlasPage;
     document.head.append(Object.assign(document.createElement("style"),{textContent:page.css}));
     $("map-panel").insertAdjacentHTML("afterbegin",page.svg);
-    startAtlas(page.data,{grid:maps.grid,preset:config.preset});
+    startAtlas(page.data,{grid:maps.grid,align:maps.align||0,preset:config.preset});
   };
   data.onerror=()=>{
     const note=Object.assign(document.createElement("p"),{className:"missing"});

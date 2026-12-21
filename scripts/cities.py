@@ -35,6 +35,9 @@ class City:
     boundary: int = 0
     """The OpenStreetMap relation of the city's municipal boundary, for finding a rider on the map and
     for which stops count (see ``edge``); with none, no stop is an edge junction."""
+    align: float = 0.
+    """The Chicago diagram's best alignment: degrees, anticlockwise, that it may be turned so its lines
+    run on the grid with fewer bends, chosen by ``choose_alignment``. With 0, the page offers no turn."""
 
     def contains(self, city, stop_name):
         return city == self.he or city in self.areas or stop_name in self.stops

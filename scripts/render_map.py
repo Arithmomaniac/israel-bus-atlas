@@ -11,6 +11,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -747,7 +748,7 @@ def build(processed, osm, families, site, city=DEFAULT):
     stop_edges = stop_lines(directions, walks, [s.stop_id for s in stations])
     pegs, peg_paths = peg_background(outlines, stations_drawn, labels, edges)
     layout, report = build_layout(edges, {key: walks[key] for key in directions}, bounds, sites, stop_edges, pegs,
-                                  ends=[s.stop_id in terminals for s in stations], skip=out_only)
+                                  ends=[s.stop_id in terminals for s in stations], skip=out_only, align=city.align)
     layout["stopIds"] = [s.stop_id for s in stations]
     net = Network(edges)
     street_names, street_edges = street_runs(net.raw, net.edges, roads)
@@ -776,13 +777,19 @@ def build(processed, osm, families, site, city=DEFAULT):
     grid = layout.pop("grid", None)
     fits = [("in actual geography", geo), ("near the NYC preset", nyc)]
     if grid is not None:
-        chicago = min((r for r in report if r["grid"]), key=lambda r: (
+        chicago = min((r for r in report if r["grid"] and "align" not in r), key=lambda r: (
             r["enlarge"] != presets["chicago"]["enlarge"], abs(r["strength"]-presets["chicago"]["straight"])))
         print(f"Grid: {len(grid['levels'])} octilinear layouts, {min(grid['octilinear']):.0%}-"
               f"{max(grid['octilinear']):.0%} of line length on the grid ({max(grid['failed'])} edges off it at most); "
               f"the Chicago preset has {chicago['octilinear']:.0%} and {presets['chicago']['reduction']:.1%} median "
               f"bend-excess reduction.")
         fits.append(("on the Chicago preset", chicago))
+        if "aligned" in grid:
+            turned = next(r for r in report if "align" in r and (r["enlarge"], r["strength"]) ==
+                          (chicago["enlarge"], chicago["strength"]))
+            print(f"Best alignment, turned {city.align:g}°: the Chicago preset has {turned['octilinear']:.0%} of line "
+                  f"length on the grid ({turned['failed']} edges off it).")
+            fits.append(("on the aligned Chicago preset", turned))
     print("Fit: 95% of the background within this distance of the lines: "
           + ", ".join(f"{r['background']:.0f} m {where}" for where, r in fits)
           + f" ({max(r['background'] for r in report):.0f} m in the worst layout); "
@@ -864,7 +871,8 @@ def write_page(site):
     config = {"city": DEFAULT.slug, "preset": DEFAULT_PRESET,
               "cities": [{"slug": c.slug, "he": c.he, "en": c.en} for c in CITIES.values()],
               "presets": [{"slug": s, "he": he, "en": en} for s, (he, en) in PRESETS.items()],
-              "maps": {c.slug: {"map": c.map_file.as_posix(), "grid": c.grid_file.as_posix()} for c in CITIES.values()}}
+              "maps": {c.slug: {"map": c.map_file.as_posix(), "grid": c.grid_file.as_posix(),
+                                **({"align": c.align} if c.align else {})} for c in CITIES.values()}}
     parts = dict(STYLE=(base / "style.css").read_text(encoding="utf-8"),
                  SCRIPT="\n".join((base / name).read_text(encoding="utf-8") for name in ("network.js", "map.js", "loader.js")),
                  CONFIG=json.dumps(config, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c"))
@@ -883,6 +891,10 @@ if __name__ == "__main__":
     parser.add_argument("--families", type=Path, help="Default: config/families/<city>.csv")
     parser.add_argument("--site", type=Path, default=Path("output"),
                         help="Where index.html, maps/<city>.js and maps/<city>-grid.js are written (default: output)")
+    parser.add_argument("--align", type=float,
+                        help="Turn for the best alignment, in degrees anticlockwise, to try instead of the city's own")
     args = parser.parse_args()
     city = CITIES[args.city]
+    if args.align is not None:
+        city = replace(city, align=args.align)
     build(args.processed or city.processed, args.osm or city.osm, args.families or city.families, args.site, city)
